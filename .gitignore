@@ -1,0 +1,13 @@
+/bin/
+/obj/
+/.packages/
+/.dotnet/
+/out/
+/artifacts/
+/qa/*
+!/qa/ReleaseSmoke.ps1
+!/qa/WindowsScriptTests.ps1
+*.dpapi
+*.dpapi.*
+*.user
+*.tmp
