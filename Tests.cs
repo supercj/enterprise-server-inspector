@@ -156,6 +156,16 @@ internal static class Tests
                 native.Rows.Single(r=>r.Service=="node") is {Kind:Catalog.Middleware,Version:"20.11.1（运行路径线索）",Ports:"TCP 3000"}&&
                 native.Rows.Single(r=>r.Service=="redis").CopyLine=="redis版本：6.2.7 端口：6379",
                 "running executable package versions, RabbitMQ beam.smp ownership, Node runtime path clue and middleware category");
+            var dirClue=Collector.ParseLinux("nat-dir","HOST\tlocal\nROW\tredis\t-\nVER\tredis-server\t6.2.14\nSOCKSRC\tss\t-\nSOCK\ttcp\t6379\t*\tredis-server\nWARN\tnative-pkg\t-\nEND\n",false);
+            Check(dirClue.Rows.Single(r=>r.Service=="redis") is {Version:"6.2.14（运行路径线索）"}&&dirClue.Rows.Single(r=>r.Service=="redis").CopyLine=="redis版本：6.2.14 端口：6379"&&dirClue.Warning.Contains("源码安装"),
+                "source-installed native binary without rpm owner uses running directory version clue and emits diagnostic warning");
+            var ownWins=Collector.ParseLinux("nat-own","HOST\tlocal\nROW\tredis\t-\nOWN\tredis-server\trh-redis5-redis\t5.0.14-1.el7\nVER\tredis-server\t6.2.14\nEND\n",false);
+            Check(ownWins.Rows.Single(r=>r.Service=="redis") is {Version:"5.0.14-1.el7（运行文件所属包）"}&&ownWins.Rows.Single(r=>r.Service=="redis").CopyLine=="redis版本：5.0.14 端口：无",
+                "running package version wins over directory clue and SCL package name is accepted");
+            var kib=Collector.ParseLinux("kib","HOST\tlocal\nAPP\tkibana\t-\nVER\tkibana\t6.8.10\nSOCKSRC\tss\t-\nSOCK\ttcp\t5601\t192.0.2.234\tnode\nEND\n",false);
+            Check(kib.Rows.Count==1&&kib.Rows[0] is {Service:"kibana",Kind:Catalog.Middleware,Version:"6.8.10（运行路径线索）",Ports:"TCP 5601"}&&
+                kib.Rows[0].Purpose.Contains("Kibana")&&kib.Rows[0].CopyLine=="kibana版本：6.8.10 端口：5601",
+                "Kibana bundled node runtime maps to Kibana service with directory version clue and exact port without masquerading as Node version");
             var modern=Collector.ParseLinux("mw","HOST\tlocal\nAPP\tjava\t-\nJAPP\tzookeeper.ZK@3.8.1\t-\nJAPP\tapollo-portal.jar\t-\nJAPP\tconflict.jar\t-\nJMVER\tapollo-portal.jar\t1.9.2\nJMVER\tconflict.jar\t1.0.0\nJMVER\tconflict.jar\t2.0.0\nJAPP\tcustom-app-2.3.4.jar\t-\nJLIB\tcustom-app-2.3.4.jar\ttomcat-embed-core\t9.0.83\nJLIB\tcustom-app-2.3.4.jar\tlog4j\t1.2.17\nJLIB\tcustom-app-2.3.4.jar\tlog4j-core\t2.17.2\nSOCKSRC\tss\t-\nSOCK\ttcp\t2181\t*\tjava\nSOCK\ttcp\t8070\t0.0.0.0\tjava\nJPORT\tzookeeper.ZK@3.8.1\ttcp\t2181\nJPORT\tapollo-portal.jar\ttcp\t8070\nEND\n",false);
             var zk=modern.Rows.Single(r=>r.Service=="zookeeper");
             var ap=modern.Rows.Single(r=>r.Service=="apollo-portal");
@@ -198,7 +208,7 @@ internal static class Tests
             Check(original.Display(reviewedHost).Version.Contains("待复核"),"legacy manual value cannot mask automatic version");
             reviewedHost.Reviews.Clear();reviewedHost.Reviews[original.Key]=new(Catalog.Business,"本版本","1.0a",original.Version);
             Check(original.Display(reviewedHost).Version=="1.0a（人工）"&&splitApps.Rows[1].Display(reviewedHost).Version.StartsWith("2.0"),"manual versions isolated per Java version");
-            foreach(var recordLine in new[]{"PORT\ttcp\t0","PORT\tudp\t65536","PORT\tother\t80","VER\tjava\t=1+1","VER\tnginx\t1.2.3x","SOCK\ttcp\t22\t*\tsshd","SOCKSRC\tother\t-","SOCKSRC\tss\t-\nSOCK\ttcp\t22\t*\towner with spaces","OWN\tvm-agent\t/path\t1","UNIT\tjava\tbad/unit","JAPP\t/path/app.jar\t-","JAPP\tkafka.Kafka@/private/2.8.2\t-","JAPP\tkafka.Kafka\tstandalone","SOCKSRC\tss\t-\nJPORT\tmissing.jar\ttcp\t1234","OWN\tpostgresql-10\tpostgresql10\t10.23","JMVER\tdemo.jar\tbad ver","JLIB\tdemo.jar\tlog4j-api\t2.17.2","OWN\tredis-server\tunknown-pkg\t1.0","VER\tnode\tbadver"}){
+            foreach(var recordLine in new[]{"PORT\ttcp\t0","PORT\tudp\t65536","PORT\tother\t80","VER\tjava\t=1+1","VER\tnginx\t1.2.3x","SOCK\ttcp\t22\t*\tsshd","SOCKSRC\tother\t-","SOCKSRC\tss\t-\nSOCK\ttcp\t22\t*\towner with spaces","OWN\tvm-agent\t/path\t1","UNIT\tjava\tbad/unit","JAPP\t/path/app.jar\t-","JAPP\tkafka.Kafka@/private/2.8.2\t-","JAPP\tkafka.Kafka\tstandalone","SOCKSRC\tss\t-\nJPORT\tmissing.jar\ttcp\t1234","OWN\tpostgresql-10\tpostgresql10\t10.23","JMVER\tdemo.jar\tbad ver","JLIB\tdemo.jar\tlog4j-api\t2.17.2","OWN\tredis-server\tunknown-pkg\t1.0","VER\tnode\tbadver","VER\trabbitmq-server\t3.12.4","VER\tredis-server\tbadver","OWN\tredis-server\trh-redis-bad\t5.0","VER\tkibana\tbad","OWN\tkibana\totherpkg\t1.0"}){
                 bool refused=false;try{Collector.ParseLinux("x","HOST\tlocal\n"+recordLine+"\nEND\n",false);}catch(InvalidDataException){refused=true;}
                 Check(refused,"invalid version/port rejected");
             }

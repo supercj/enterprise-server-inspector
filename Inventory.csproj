@@ -5,7 +5,7 @@
   <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms>
   <RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>true</SelfContained><PublishSingleFile>true</PublishSingleFile>
   <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract><EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-  <RootNamespace>Inventory</RootNamespace><Product>Linux 服务盘点助手</Product><Version>1.3.11</Version>
+  <RootNamespace>Inventory</RootNamespace><Product>Linux 服务盘点助手</Product><Version>1.3.12</Version>
   <DefaultItemExcludes>$(DefaultItemExcludes);.packages/**;out/**;qa/**;artifacts/**</DefaultItemExcludes>
   <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AssemblyName>LinuxInventory</AssemblyName>
   <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>

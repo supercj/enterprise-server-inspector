@@ -20,7 +20,24 @@ procs=
 if [ -n "$names" ]; then
     if procs=$(ps -C "$names" -o pid=,comm=,stat= 2>/dev/null); then
         if [ "$1" = apps ]; then
-            printf '%s\n' "$procs" | awk 'NF==3 && $1~/^[0-9]+$/ && $3 !~ /^[ZX]/ && !seen[$2]++ {printf "APP\t%s\t-\n",$2}' || exit 13
+            # Exclude node PIDs that are Kibana's bundled runtime; report them as Kibana instead.
+            kib_csv=$(
+                for kp_pid in $(printf '%s\n' "$procs" | awk 'NF==3 && ($2=="node"||$2=="nodejs") && $3!~/^[ZX]/ {print $1}'); do
+                    kp_path=$(readlink "/proc/$kp_pid/exe" 2>/dev/null) || continue
+                    kp_root=${kp_path%/node/bin/node}
+                    [ "$kp_root" != "$kp_path" ] || continue
+                    kp_name=${kp_root##*/}
+                    kp_vpart=${kp_name#kibana-}
+                    [ "$kp_vpart" != "$kp_name" ] || continue
+                    if [ -e "$kp_root/bin/kibana" ]; then
+                        printf '%s\n' "$kp_pid"
+                    fi
+                done | awk 'NF{n++;s=s (s==""?",":",") $0} END{if(n) print "," s ","}'
+            )
+            printf '%s\n' "$procs" | awk -v kc="$kib_csv" 'NF==3 && $1~/^[0-9]+$/ && $3 !~ /^[ZX]/ {
+                if(($2=="node"||$2=="nodejs") && kc!="" && index(kc,","$1",")>0){kseen=1;next}
+                if(!seen[$2]++) printf "APP\t%s\t-\n",$2
+              } END{if(kseen)printf "APP\tkibana\t-\n"}' || exit 13
         fi
     elif [ "$?" -ne 1 ] || ! ps -p "$$" -o comm= >/dev/null 2>&1; then
         printf 'WARN\tprocess\t-\n'
@@ -48,6 +65,7 @@ java_name() {
           if(s=="*") return "";
           if(s !~ re) continue;
           v=s;sub(strip_prefix,"",v);sub(/[.]jar$/,"",v);
+          if(v ~ /-(sources|javadoc|tests)$/) continue;
           if(length(v)>64 || (found!="" && v!=found)) return "";
           found=v;
         }
@@ -358,53 +376,159 @@ if [ "$nginx_has_version" = 0 ] && { printf '%s\n' "$procs" | awk '$2=="nginx" &
       done
 fi
 
-if [ "$1" = apps ] && [ -n "$procs" ]; then
-    nat_seen=' ';nat_count=0;node_path_done=0
-    for tool in redis-server mysqld mariadbd mongod memcached httpd apache2 haproxy caddy beam.smp node nodejs; do
-        tids=$(printf '%s\n' "$procs" | awk -v t="$tool" '$2==t && $1~/^[0-9]+$/ && $3!~/^[ZX]/ {print $1}')
-        for npid in $tids; do
-            [ "$nat_count" -lt 48 ] || break
-            np_exe=/proc/$npid/exe
-            target=$(readlink "$np_exe" 2>/dev/null) || continue
-            case "$tool" in node|nodejs) ;; *)
-                case "$target" in /*/redis-server|/*/mysqld|/*/mariadbd|/*/mongod|/*/memcached|/*/httpd|/*/apache2|/*/haproxy|/*/caddy|/*/beam.smp) ;; *) continue;; esac;;
-            esac
-            case "$target" in *[!A-Za-z0-9_./+:-]*) continue;; esac
-            nat_ident=$(stat -Lc '%d:%i' "$np_exe" 2>/dev/null) || continue
-            case "$nat_seen" in *" $nat_ident "*) continue;; esac
-            nat_seen="$nat_seen$nat_ident ";nat_count=$((nat_count+1))
-            natpkg=$(owner_package "$target" 2>/dev/null)
-            if [ -n "$natpkg" ]; then
-                printf '%s\n' "$natpkg" | awk -F '\t' -v tool="$tool" '
-                  NF==2 {
-                    p=$1;v=$2;key="";
-                    if(tool=="redis-server" && p~/^(redis|redis-server)$/)key="redis-server";
-                    else if(tool=="mysqld" && p~/^(mysql-server|mysql-community-server)$/)key="mysql";
-                    else if(tool=="mysqld" && p~/^(mariadb-server|MariaDB-server)$/)key="mariadb";
-                    else if(tool=="mariadbd" && p~/^(mariadb-server|MariaDB-server)$/)key="mariadb";
-                    else if(tool=="mongod" && p~/^(mongodb-org-server|mongodb-server|mongodb-server-core)$/)key="mongod";
-                    else if(tool=="memcached" && p=="memcached")key="memcached";
-                    else if((tool=="httpd"||tool=="apache2") && p~/^(httpd|apache2)$/)key="apache2";
-                    else if(tool=="haproxy" && p=="haproxy")key="haproxy";
-                    else if(tool=="caddy" && p=="caddy")key="caddy";
-                    else if(tool=="beam.smp" && p=="rabbitmq-server")key="rabbitmq-server";
-                    else if((tool=="node"||tool=="nodejs") && p~/^(nodejs|node)$/)key="node";
-                    if(key!="" && v~/^[0-9A-Za-z][0-9A-Za-z.+_~:-]*$/ && length(v)<=100)printf "OWN\t%s\t%s\t%s\n",key,p,v
-                  }'
-            fi
-            if [ "$node_path_done" = 0 ] && { [ "$tool" = node ] || [ "$tool" = nodejs ]; }; then
-                # Directory clue from the running executable path (e.g. nvm). Only the numeric version is emitted.
-                nv=$(printf '%s\n' "$target" | awk '
-                  match($0, /\/\.?nvm\/versions\/node\/v[0-9]+\.[0-9]+\.[0-9]+(\/|$)/) { s=substr($0,RSTART,RLENGTH); sub(/^.*node\/v/,"",s); sub(/[^0-9.].*$/,"",s); print s; exit }
-                  match($0, /\/node-v[0-9]+\.[0-9]+\.[0-9]+[^\/]*\/bin\//) { s=substr($0,RSTART,RLENGTH); sub(/^\/node-v/,"",s); sub(/[^0-9.].*$/,"",s); print s; exit }
-                ')
-                if [ -n "$nv" ] && printf '%s\n' "$nv" | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ && length($0)<=40 {ok=1} END{exit !ok}'; then
-                    printf 'VER\tnode\t%s\n' "$nv";node_path_done=1
-                fi
-            fi
+# Version from a parent directory named <prefix>-X.Y[.Z] or <prefix>-vX.Y[.Z]. Only numeric version is printed.
+dir_ver() {
+    [ -n "$2" ] || return 0
+    printf '%s\n' "$1" | awk -v pre="$2" '
+      {
+        n=split($0,seg,"/")
+        for(i=1;i<n;i++) {
+          if (seg[i] !~ ("^(" pre ")-")) continue
+          s=seg[i]; sub("^(" pre ")-","",s); sub(/^v/,"",s)
+          if (match(s,/^[0-9]+[.][0-9]+([.][0-9]+)?/)) { print substr(s,1,RLENGTH); exit }
+        }
+      }'
+}
+nat_bin_ok() {
+    case "$1:$2" in
+        redis-server:redis-server)
+            return 0
+            ;;
+        mysql:mysqld)
+            return 0
+            ;;
+        mariadb:mariadbd)
+            return 0
+            ;;
+        mongod:mongod)
+            return 0
+            ;;
+        memcached:memcached)
+            return 0
+            ;;
+        apache2:httpd|apache2:apache2)
+            return 0
+            ;;
+        haproxy:haproxy)
+            return 0
+            ;;
+        caddy:caddy)
+            return 0
+            ;;
+        rabbitmq-server:beam.smp)
+            return 0
+            ;;
+        node:node|node:nodejs)
+            return 0
+            ;;
+    esac
+    return 1
+}
+# Running binary package and path-clue version lookup. Runs in BOTH units and apps modes.
+native_procs=$(ps -eo pid=,comm=,stat= 2>/dev/null) || native_procs=
+np_count=0;np_warn=0;np_limit_warn=0;kib_roots=' '
+for nat_key in redis-server mysql mariadb mongod memcached apache2 haproxy caddy rabbitmq-server node; do
+    case "$nat_key" in
+        redis-server) nat_tools='redis-server'; nat_units='redis.service redis-server.service'; nat_pkgs='^(redis[0-9]*(-server)?|rh-redis[0-9]+-redis)$'; nat_dir='redis' ;;
+        mysql) nat_tools='mysqld'; nat_units='mysqld.service mysql.service'; nat_pkgs='^(mysql-server|mysql-community-server|percona-server-server)$'; nat_dir='mysql|mariadb' ;;
+        mariadb) nat_tools='mariadbd'; nat_units='mariadb.service mariadb-server.service'; nat_pkgs='^(mariadb-server|MariaDB-server)$'; nat_dir='mariadb' ;;
+        mongod) nat_tools='mongod'; nat_units='mongod.service'; nat_pkgs='^(mongodb-org-server|mongodb-server|mongodb-server-core)$'; nat_dir='mongodb' ;;
+        memcached) nat_tools='memcached'; nat_units='memcached.service'; nat_pkgs='^memcached$'; nat_dir='memcached' ;;
+        apache2) nat_tools='httpd apache2'; nat_units='httpd.service apache2.service'; nat_pkgs='^(httpd|apache2|httpd[0-9]+-httpd)$'; nat_dir='httpd|apache' ;;
+        haproxy) nat_tools='haproxy'; nat_units='haproxy.service'; nat_pkgs='^haproxy[0-9]*$'; nat_dir='haproxy' ;;
+        caddy) nat_tools='caddy'; nat_units='caddy.service'; nat_pkgs='^caddy$'; nat_dir='caddy' ;;
+        rabbitmq-server) nat_tools='beam.smp'; nat_units='rabbitmq-server.service'; nat_pkgs='^rabbitmq-server$'; nat_dir='' ;;
+        node) nat_tools='node nodejs'; nat_units=''; nat_pkgs='^(nodejs|node)$'; nat_dir='' ;;
+    esac
+    cand=' '
+    for u in $nat_units; do
+        if printf '%s\n' "$units" | awk -v u="$u" '$1==u {f=1} END {exit !f}'; then
+            up=$(systemctl show -p MainPID "$u" 2>/dev/null | awk -F = '$1=="MainPID" && $2~/^[1-9][0-9]*$/ {print $2;exit}')
+            case " $cand " in *" $up "*) ;; *) [ -z "$up" ] || cand="$cand$up ";; esac
+        fi
+    done
+    for t in $nat_tools; do
+        tpids=$(printf '%s\n' "$native_procs" | awk -v t="$t" '$2==t && $1~/^[0-9]+$/ && $3!~/^[ZX]/ {print $1}')
+        for p in $tpids; do
+            case " $cand " in *" $p "*) ;; *) cand="$cand$p ";; esac
         done
     done
-fi
+    cand=${cand%" "}; [ -n "$cand" ] || continue
+    group_ok=0
+    for npid in $cand; do
+        if [ "$np_count" -ge 64 ]; then np_limit_warn=1;break;fi
+        np_count=$((np_count+1))
+        np_exe=/proc/$npid/exe
+        target=$(readlink "$np_exe" 2>/dev/null) || target=
+        target=${target%" (deleted)"}
+        ok=0
+        if [ -n "$target" ] && printf '%s\n' "$target" | awk '/^\/[A-Za-z0-9_.+\/-]+$/ && length($0)<=1024 {f=1} END {exit !f}'; then
+            tb=${target##*/}
+            if nat_bin_ok "$nat_key" "$tb"; then ok=1;fi
+        fi
+        if [ "$ok" = 0 ]; then
+            np_cmd=/proc/$npid/cmdline
+            av0=$(head -c 8192 "$np_cmd" 2>/dev/null | awk 'BEGIN{RS="\0"} NR==1{print;exit}')
+            case "$av0" in
+                /*)
+                    if printf '%s\n' "$av0" | awk '/^\/[A-Za-z0-9_.+\/-]+$/ && length($0)<=1024 {f=1} END {exit !f}' &&
+                       nat_bin_ok "$nat_key" "${av0##*/}" && [ -f "$av0" ]; then
+                        target=$av0; ok=1
+                    fi;;
+            esac
+        fi
+        [ "$ok" = 1 ] || continue
+        if [ "$nat_key" = node ]; then
+            kroot=${target%/node/bin/node}
+            if [ "$kroot" != "$target" ]; then
+                kbname=${kroot##*/}
+                kib_v=${kbname#kibana-}
+                if [ "$kib_v" != "$kbname" ] && [ -e "$kroot/bin/kibana" ]; then
+                    if printf '%s\n' "$kib_v" | awk '/^[0-9]+[.][0-9]+[.][0-9]+$/ && length($0)<=32 {f=1} END{exit !f}'; then
+                        case " $kib_roots " in
+                            *" $kroot "*)
+                                ;;
+                            *)
+                                kib_roots="$kib_roots$kroot "
+                                printf 'APP\tkibana\t-\n'
+                                kib_own=$(owner_package "$target" 2>/dev/null | awk -F '\t' '$1=="kibana" {print "kibana\t" $2; exit}')
+                                if [ -n "$kib_own" ]; then
+                                    printf 'OWN\tkibana\t%s\n' "$kib_own"
+                                fi
+                                printf 'VER\tkibana\t%s\n' "$kib_v"
+                                ;;
+                        esac
+                        group_ok=1
+                        continue
+                    fi
+                fi
+            fi
+        fi
+        natpkg=$(owner_package "$target" 2>/dev/null | awk -F '\t' -v re="$nat_pkgs" 'NF==2 && $1 ~ re {print $1 "\t" $2; exit}')
+        if [ -n "$natpkg" ]; then
+            printf 'OWN\t%s\t%s\n' "$nat_key" "$natpkg"
+            group_ok=1
+            continue
+        fi
+        # No rpm/dpkg package owns this binary (e.g. source install): try running directory version clue.
+        if [ "$nat_key" = node ]; then
+            nv=$(printf '%s\n' "$target" | awk '
+              match($0, /\/\.?nvm\/versions\/node\/v[0-9]+\.[0-9]+\.[0-9]+(\/|$)/) { s=substr($0,RSTART,RLENGTH); sub(/^.*node\/v/,"",s); sub(/[^0-9.].*$/,"",s); print s; exit }
+              match($0, /\/node-v[0-9]+\.[0-9]+\.[0-9]+[^\/]*\/bin\//) { s=substr($0,RSTART,RLENGTH); sub(/^\/node-v/,"",s); sub(/[^0-9.].*$/,"",s); print s; exit }
+            ')
+        else
+            nv=$(dir_ver "$target" "$nat_dir")
+        fi
+        # beam.smp paths belong to Erlang; RabbitMQ never emits a directory version clue.
+        if [ -n "$nv" ] && printf '%s\n' "$nv" | awk '/^[0-9]+\.[0-9]+(\.[0-9]+)?$/ && length($0)<=40 {f=1} END {exit !f}'; then
+            printf 'VER\t%s\t%s\n' "$nat_key" "$nv"
+            group_ok=1
+        fi
+    done
+    [ "$group_ok" = 1 ] || np_warn=1
+done
+[ "$np_limit_warn" = 1 ] && printf 'WARN\tnative-limit\t-\n'
+[ "$np_warn" = 1 ] && printf 'WARN\tnative-pkg\t-\n'
 
 if printf '%s\n' "$units" | awk '$1=="vm-agent.service" {found=1} END {exit !found}'; then
     meta=$(systemctl show -p MainPID -p SourcePath -p FragmentPath vm-agent.service 2>/dev/null)

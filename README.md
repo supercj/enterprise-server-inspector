@@ -4,11 +4,12 @@
 
 在 Windows x64 桌面上批量通过 SSH 盘点 Linux 服务器的运行服务、用途概述、版本与本机监听端口，并直接生成可贴入安全排查台账的三列结果。Windows 服务器使用独立的 [PowerShell 脚本](Show-RunningServices.ps1)，在目标机的远程桌面（RDP）会话内运行。
 
-当前版本：**v1.3.11**。界面、表格列名与导出标签为中文。
+当前版本：**v1.3.12**。界面、表格列名与导出标签为中文。
 
 ## 目录
 
 - [下载与快速上手](#下载与快速上手)
+- [v1.3.12 新增与修复](#v1312-新增与修复)
 - [v1.3.11 新增与增强](#v1311-新增与增强)
 - [版本依据与「无」的含义](#版本依据与无的含义)
 - [复制、导出与贴入台账](#复制导出与贴入台账)
@@ -22,7 +23,7 @@
 ## 下载与快速上手
 
 1. **下载与校验**
-   从 [v1.3.11 Release](https://github.com/supercj/enterprise-server-inspector/releases/tag/v1.3.11) 下载以下三个文件（也可在 [Releases](https://github.com/supercj/enterprise-server-inspector/releases) 选择最新版本）：
+   从 [v1.3.12 Release](https://github.com/supercj/enterprise-server-inspector/releases/tag/v1.3.12) 下载以下三个文件（也可在 [Releases](https://github.com/supercj/enterprise-server-inspector/releases) 选择最新版本）：
    - `LinuxInventory.exe`：Windows x64 自包含单文件成品，约 52 MB，无需解压或另装 .NET。
    - `SHA256.txt`：成品哈希。
    - `THIRD-PARTY-NOTICES.txt`：第三方组件许可证声明。
@@ -62,6 +63,18 @@
 6. **查看与校对**
    - 「双击」任意服务行可在本机打开「校对服务信息」，查看完整版本依据、内嵌组件版本，并人工修改分类、用途概述或版本（仅保存在本机，不回写服务器）。
    - 人工校对可点「校对用途」或双击行完成；「恢复自动识别」可清除人工覆盖。自动版本变化时会提示复核。
+
+## v1.3.12 新增与修复
+
+- **原生运行服务版本反查加固**：
+  - 反查不再受「识别独立应用进程、Java 应用及其端口」开关限制，`units` 与 `apps` 查询模式都会执行。
+  - 优先取 systemd 服务 `MainPID`（兼容 CentOS 7 等 systemd 219，不依赖 `--value`），再结合进程短名候选；`/proc/<pid>/exe` 因权限或包装脚本不可读/不匹配时，在目标机本地回退解析 `argv[0]` 绝对路径核对可执行文件（**路径不回传**）。
+  - 扩展包名白名单以覆盖常见发行版/SCL 包名（如 `redis`、`redis5`、`rh-redis5-redis`、`percona-server-server`、`httpd24-httpd` 等，仍经严格包名正则与桌面端白名单双重校验）。
+  - 源码编译或离线解压安装（无 rpm/dpkg 所属包）时，若运行二进制父目录带版本号（如 `/opt/redis-6.2.14/bin/redis-server`），提取版本并标注 `（运行路径线索）`（`beam.smp` 目录属 Erlang，不做版本推断）。优先级：运行文件所属包 > 运行路径线索 > 已安装包。
+  - 若源码安装到无版本号目录（例如 `/usr/local/bin/redis-server`），脚本**绝不瞎猜版本**，会在「运行日志」写明原因。可在服务器用只读客户端命令（如 `redis-cli -p 6379 info server | grep '^redis_version:'`）确认版本后，双击服务在「人工版本」填入纯版本号保存校对。
+- **修复 Kafka 版本被 `-sources.jar` 误判冲突**：类路径同时存在 `kafka_2.12-2.5.0.jar` 和 `kafka_2.12-2.5.0-sources.jar` 时，之前会把 `sources` 后缀当成版本一部分而误报冲突。现忽略 `-sources`、`-javadoc`、`-tests` 分类器 JAR（ZooKeeper 类路径同样适用）。
+- **Kibana 内嵌 Node 归为 Kibana**：识别到 `kibana-X.Y.Z/node/bin/node` 且同级 `bin/kibana` 存在时，直接归为中间件 `kibana` 服务（版本优先取所属包，否则取目录版本并标注 `（运行路径线索）`），监听端口（如 5601）归属到 Kibana；不再单列一行误导性的通用 `node`，也不会把 Kibana 版本冒充 Node 运行时版本。
+- **旧系统兼容与错误诊断**：消除旧版 `bash 4.2`（CentOS 7 `sh` 模式）不兼容的紧凑 `case` 语法；远端脚本非零退出时，运行日志直接给出远端退出码和简短错误摘要。
 
 ## v1.3.11 新增与增强
 
@@ -176,9 +189,9 @@ dotnet build -c Debug --no-restore --packages .packages -p:DefineConstants=QA
 # WinExe 自测程序：运行后直接检查 qa/tests.log 中全部为 PASS
 & './bin/Debug/net10.0-windows/win-x64/LinuxInventory.exe' '--self-test'
 Get-Content ./qa/tests.log | Where-Object { -not $_.StartsWith('PASS ') }
-dotnet publish -c Release --no-restore --packages .packages -o ./artifacts/v1.3.11
+dotnet publish -c Release --no-restore --packages .packages -o ./artifacts/v1.3.12
 ./Package.ps1 -PackagesDirectory '.packages'
-./qa/ReleaseSmoke.ps1 -Version 1.3.11 -Isolated
+./qa/ReleaseSmoke.ps1 -Version 1.3.12 -Isolated
 ./qa/WindowsScriptTests.ps1
 ```
 
@@ -188,7 +201,7 @@ dotnet publish -c Release --no-restore --packages .packages -o ./artifacts/v1.3.
 bash RuntimeTests.sh
 ```
 
-测试覆盖结构化协议校验、版本证据优先级、JAR 清单冲突抑制、内嵌组件解析、端口精确归属、路径/密码隐私负向断言，以及单文件成品窗口启动与正常退出。成品发布目录 `artifacts/v1.3.11` 会生成 `THIRD-PARTY-NOTICES.txt` 和 `SHA256.txt`。
+测试覆盖结构化协议校验、版本证据优先级、JAR 清单冲突抑制、内嵌组件解析、端口精确归属、路径/密码隐私负向断言，以及单文件成品窗口启动与正常退出。成品发布目录 `artifacts/v1.3.12` 会生成 `THIRD-PARTY-NOTICES.txt` 和 `SHA256.txt`。
 
 ## 常见问题与排查
 

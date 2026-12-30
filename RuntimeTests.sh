@@ -54,6 +54,8 @@ head(){ case "${3:-}" in /proc/401/cgroup) printf '0::/system.slice/example-rout
 sed -e 's|^        link=/proc/\$id/exe$|        case "$id" in 401) link="$base/8/jre/bin/java";; 402) link="$base/17/bin/java";; *) link="$base/ng/nginx";; esac|' \
     -e 's|agent_link=/proc/\$agent_pid/exe|agent_link="$base/agent/vmtoolsd"|' \
     -e 's|/proc/net/|"$proc_net"/|g' Linux.sh > "$base/script.sh"
+if grep -q 'esac;;' Linux.sh; then echo 'Adjacent esac;; breaks old bash 4.2 sh parsers'; exit 1; fi
+dash -n Linux.sh 2>/dev/null || { echo 'dash syntax check failed'; exit 1; }
 if grep -q 'link=/proc/' "$base/script.sh"; then exit 1; fi
 run(){ (set +eu; . "$base/script.sh" "$@") > "$base/out"; cat "$base/out"; }
 require(){ grep -Fxq "$1" "$base/out" || { echo "Expected $1";exit 1; }; }
@@ -151,7 +153,7 @@ systemctl(){
     esac
 }
 ps(){
-    printf '401 java S\n402 java S\n403 java S\n404 java S\n405 java S\n406 java S\n407 java S\n408 java S\n410 java S\n411 java S\n412 java S\n413 java S\n414 java S\n501 postgres S\n502 postgres S\n601 filebeat S\n901 redis-server S\n902 node S\n904 beam.smp S\n'
+    printf '401 java S\n402 java S\n403 java S\n404 java S\n405 java S\n406 java S\n407 java S\n408 java S\n410 java S\n411 java S\n412 java S\n413 java S\n414 java S\n416 java S\n501 postgres S\n502 postgres S\n601 filebeat S\n901 redis-server S\n902 node S\n904 beam.smp S\n'
 }
 readlink(){
     case "$1" in
@@ -180,6 +182,7 @@ head(){
         /proc/412/cmdline) printf '%s\0' java -Xmx512m -cp '/private/location/zookeeper-3.8.1.jar:/private/location/zookeeper-jute-3.8.1.jar' org.apache.zookeeper.server.quorum.QuorumPeerMain /private/location/zoo.cfg;;
         /proc/413/cmdline) printf '%s\0' java -jar "$base/jars/one/apollo-portal.jar" --spring.config=private-value;;
         /proc/414/cmdline) printf '%s\0' java -jar "$base/jars/two/apollo-portal.jar";;
+        /proc/416/cmdline) printf '%s\0' java -cp '/opt/kafka/libs/kafka_2.12-2.5.0.jar:/opt/kafka/libs/kafka_2.12-2.5.0-sources.jar:/opt/kafka/libs/kafka-clients-2.5.0.jar' kafka.Kafka /tmp/kafka/server.properties;;
         *) command head "$@";;
     esac
 }
@@ -234,7 +237,7 @@ rpm(){
             case " $* " in *' filebeat '*) printf 'PKG\tfilebeat\t7.17.9\n';; esac;;
     esac
 }
-sed -e 's|^        link=/proc/\$id/exe$|        case "$id" in 401) link="$base/8/jre/bin/java";; 402) link="$base/17/bin/java";; 403\|404\|405\|406\|412\|413\|414) link="$base/jdk1.8.0_181-amd64/bin/java";; esac|' \
+sed -e 's|^        link=/proc/\$id/exe$|        case "$id" in 401) link="$base/8/jre/bin/java";; 402) link="$base/17/bin/java";; 403\|404\|405\|406\|412\|413\|414\|416) link="$base/jdk1.8.0_181-amd64/bin/java";; esac|' \
     -e 's|np_exe=/proc/$npid/exe|case "$npid" in 901) np_exe="$base/bin/redis-server";; 902) np_exe="$base/nvm/versions/node/v20.11.1/bin/node";; 904) np_exe="$base/bin/beam.smp";; *) np_exe=none;; esac|' \
     -e 's|"/proc/\$pgpid/exe" -ef|"$base/pg/postgres" -ef|g' Linux.sh > "$base/script.sh"
 run apps ''
@@ -265,6 +268,7 @@ require $'OWN\tpostgresql-10\tpostgresql10-server\t10.22-1'
 require $'PKG\tpostgresql10-server\t10.23-1'
 require $'PKG\tpostgresql-14\t14.13-1'
 require $'PKG\tfilebeat\t7.17.9'
+require $'JAPP\tkafka.Kafka@2.5.0\t-'
 require $'JAPP\tzookeeper.ZK@3.8.1\t-'
 require $'JPORT\tzookeeper.ZK@3.8.1\ttcp\t2181'
 require $'JMVER\tapollo-portal.jar\t1.9.2'
@@ -290,3 +294,97 @@ require $'WARN\tjava-limit\t-'
 require $'WARN\tpostgres-process-limit\t-'
 echo 'PASS explicit truncation warnings'
 printf 'PASS runtime, package evidence, Java unit, all local listeners, unowned sockets, and collection failures\n'
+
+# Native version lookup hardening: non-apps mode, unit MainPID, argv0 fallback, dir clues, SCL names, versionless source install warning.
+(
+  mkdir -p "$base/nat/rh" "$base/nat/src/redis-6.2.14/bin" "$base/nat/plain"
+  printf 'x' > "$base/nat/rh/redis-server"
+  printf 'x' > "$base/nat/src/redis-6.2.14/bin/redis-server"
+  printf 'x' > "$base/nat/plain/redis-server"
+  sed -e 's|^        link=/proc/\$id/exe$|        case "$id" in 401) link="$base/8/jre/bin/java";; *) link=none;; esac|' \
+      -e 's|"/proc/\$pgpid/exe" -ef|"$base/pg/postgres" -ef|g' Linux.sh > "$base/nat_script.sh"
+  nat_units_fixture='redis.service loaded active running Redis'
+  nat_ps_fixture='951 redis-server S'
+  nat_readlink_mode=both
+  systemctl(){
+      case "$1:$3" in
+          list-units:*) printf '%s\n' "$nat_units_fixture";;
+          show:MainPID) case "$4" in redis.service) echo 'MainPID=950';; esac;;
+      esac
+  }
+  ps(){
+      if [ "${1:-}" = -C ]; then printf '%s\n' "$nat_ps_fixture"; else printf '%s\n' "$nat_ps_fixture"; fi
+  }
+  readlink(){
+      case "$1" in
+          /proc/950/exe) [ "$nat_readlink_mode" = plain ] || { printf '%s\n' "$base/nat/rh/redis-server"; return 0; };;
+          /proc/951/exe)
+              if [ "$nat_readlink_mode" = plain ]; then printf '%s\n' "$base/nat/plain/redis-server"; else printf '%s\n' "$base/nat/src/redis-6.2.14/bin/redis-server"; fi; return 0;;
+      esac
+      return 1
+  }
+  # PID 951 simulates readlink denied; argv0 fallback supplies executable path.
+  nat_readlink_denied_951=0
+  readlink(){
+      case "$1" in
+          /proc/950/exe) printf '%s\n' "$base/nat/rh/redis-server"; return 0;;
+          /proc/951/exe) if [ "$nat_readlink_denied_951" = 1 ]; then return 1; fi; printf '%s\n' "$base/nat/src/redis-6.2.14/bin/redis-server"; return 0;;
+      esac
+      return 1
+  }
+  head(){
+      case "${3:-}" in
+          /proc/951/cmdline) printf '%s\0' "$base/nat/src/redis-6.2.14/bin/redis-server"; return 0;;
+          *) command head "$@" 2>/dev/null;;
+      esac
+  }
+  rpm(){
+      if [ "$1" = -qf ]; then
+          case "$5" in */nat/rh/redis-server) printf 'rh-redis5-redis\t5.0.14-1.el7\n';; esac
+      fi
+  }
+  ss(){ printf 'Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n'; }
+  run_nat(){ (set +eu; . "$base/nat_script.sh" "$@") > "$base/out"; }
+  run_nat apps ''
+  require $'OWN\tredis-server\trh-redis5-redis\t5.0.14-1.el7'
+  require $'VER\tredis-server\t6.2.14'
+  if grep -F "$base/nat" "$base/out" >/dev/null; then echo 'Leaked native local path'; exit 1; fi
+  run_nat units ''
+  require $'OWN\tredis-server\trh-redis5-redis\t5.0.14-1.el7'
+  require $'VER\tredis-server\t6.2.14'
+  # argv0 fallback when readlink is denied (mock argv0 points to the versioned source binary).
+  nat_readlink_denied_951=1
+  readlink(){
+      case "$1" in
+          /proc/950/exe) return 1;;
+          /proc/951/exe) return 1;;
+      esac
+      return 1
+  }
+  nat_ps_fixture='951 redis-server S'
+  nat_units_fixture=''
+  run_nat units ''
+  require $'VER\tredis-server\t6.2.14'
+  # Versionless source install path (/usr/local/bin style) emits WARN native-pkg and never guesses.
+  nat_ps_fixture='951 redis-server S'
+  readlink(){ case "$1" in /proc/951/exe) printf '%s\n' "$base/nat/plain/redis-server"; return 0;; esac; return 1; }
+  run_nat apps ''
+  require $'WARN\tnative-pkg\t-'
+  if grep -Eq $'^VER\tredis-server' "$base/out"; then echo 'Guessed versionless native directory'; exit 1; fi
+  # Kibana bundled node: recognized as Kibana, not generic node, no path leaked.
+  mkdir -p "$base/nat/kibana-6.8.10/node/bin" "$base/nat/kibana-6.8.10/bin"
+  printf 'x' > "$base/nat/kibana-6.8.10/node/bin/node"
+  printf '#!/bin/sh\n' > "$base/nat/kibana-6.8.10/bin/kibana"
+  nat_ps_fixture='952 node S'
+  nat_units_fixture=''
+  readlink(){ case "$1" in /proc/952/exe) printf '%s\n' "$base/nat/kibana-6.8.10/node/bin/node"; return 0;; esac; return 1; }
+  run_nat apps ''
+  require $'APP\tkibana\t-'
+  require $'VER\tkibana\t6.8.10'
+  if grep -Eq $'^APP\tnode\t-|^VER\tnode\t' "$base/out"; then echo 'Kibana runtime misclassified as generic node'; exit 1; fi
+  if grep -F 'kibana-6.8.10' "$base/out" >/dev/null; then echo 'Leaked Kibana install path'; exit 1; fi
+  run_nat units ''
+  require $'APP\tkibana\t-'
+  require $'VER\tkibana\t6.8.10'
+  echo 'PASS native MainPID, non-apps mode, argv0 fallback, SCL package names, directory clues and source-install warnings'
+)

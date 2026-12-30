@@ -74,7 +74,7 @@ internal sealed partial class MainForm:Form
     int Px(int n)=>(int)Math.Round(n*DeviceDpi/96d);
     void Pos(Control c,int x,int y,int w,int h)=>c.SetBounds(Px(x),Px(y),Math.Max(1,Px(w)),Math.Max(1,Px(h)));
     public MainForm(Store source){
-        store=source;Text="Linux 服务盘点助手  1.3.11";Font=Face();Icon=AppIcon();BackColor=Bg;StartPosition=FormStartPosition.CenterScreen;
+        store=source;Text="Linux 服务盘点助手  1.3.12";Font=Face();Icon=AppIcon();BackColor=Bg;StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         MinimumSize=new Size(Math.Min(Px(1080),area.Width),Math.Min(Px(706),area.Height));

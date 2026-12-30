@@ -71,6 +71,7 @@ internal static class Catalog
         foreach(var server in new[]{"gunicorn","uwsgi","uvicorn"})Add(server,Middleware,"Web 应用运行服务");
         Add("pm2",Ops,"管理应用进程");
         Add("java",Unknown,"Java 运行进程，具体应用待确认");
+        Add("kibana",Middleware,"Kibana 数据分析与可视化控制台（内嵌 Node 运行进程）","kibana");
         Add("node nodejs",Middleware,"Node.js 运行环境，具体应用以脚本与端口为准","nodejs","node");
         Add("python",Unknown,"Python 运行进程，具体用途待确认");
         Add("dotnet",Unknown,".NET 运行进程，具体应用待确认");

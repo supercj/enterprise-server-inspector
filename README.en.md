@@ -4,11 +4,12 @@
 
 A Windows x64 desktop tool that inventories running services, purpose summaries, versions and local listeners on Linux hosts in bulk over SSH, and exports a three-column layout ready to paste into a security-audit ledger. For Windows servers, run the separate [PowerShell script](Show-RunningServices.ps1) inside the target server's Remote Desktop (RDP) session.
 
-Current release: **v1.3.11**. The application UI, table headers and report labels are in Chinese; this guide maps each Chinese label to its meaning.
+Current release: **v1.3.12**. The application UI, table headers and report labels are in Chinese; this guide maps each Chinese label to its meaning.
 
 ## Contents
 
 - [Download and quick start](#download-and-quick-start)
+- [What's new in v1.3.12](#whats-new-in-v1312)
 - [What's new in v1.3.11](#whats-new-in-v1311)
 - [Version evidence and 无 ("none")](#version-evidence-and-无-none)
 - [Copy, export and pasting into a ledger](#copy-export-and-pasting-into-a-ledger)
@@ -22,7 +23,7 @@ Current release: **v1.3.11**. The application UI, table headers and report label
 ## Download and quick start
 
 1. **Download and verify**
-   Get all three assets from the [v1.3.11 release](https://github.com/supercj/enterprise-server-inspector/releases/tag/v1.3.11) (or pick the latest on the [Releases page](https://github.com/supercj/enterprise-server-inspector/releases)):
+   Get all three assets from the [v1.3.12 release](https://github.com/supercj/enterprise-server-inspector/releases/tag/v1.3.12) (or pick the latest on the [Releases page](https://github.com/supercj/enterprise-server-inspector/releases)):
    - `LinuxInventory.exe`: self-contained single-file Windows x64 binary (~52 MB). No unzip or separate .NET runtime required.
    - `SHA256.txt`: checksum file.
    - `THIRD-PARTY-NOTICES.txt`: third-party license notices.
@@ -62,6 +63,18 @@ Current release: **v1.3.11**. The application UI, table headers and report label
 6. **Inspect and review locally**
    - **Double-click** a service row to open **校对服务信息** (Review service info). It shows the full evidence-tagged version, embedded component versions, and lets you override category, purpose or version **locally only** (nothing is written back to the server).
    - Use **恢复自动识别** (Restore auto-detection) to clear a manual override. If automatic evidence changes later, the row prompts for re-review.
+
+## What's new in v1.3.12
+
+- **Stronger native service version lookup**:
+  - Runs in both `units` and `apps` modes (no longer gated by the application-process toggle).
+  - Prefers systemd `MainPID` (compatible with systemd 219 on CentOS 7, no `--value` flag) alongside process short names. If `/proc/<pid>/exe` cannot be read or belongs to a wrapper script, it falls back locally to `argv[0]`'s absolute executable path (**paths are never sent back**).
+  - Broadened package-name allowlists for common distribution/SCL variants (e.g. `redis5`, `rh-redis5-redis`, `percona-server-server`, `httpd24-httpd`), still double-checked by strict regexes on both ends.
+  - For source or tarball installs with no rpm/dpkg owner, a versioned parent directory (e.g. `/opt/redis-6.2.14/...`) yields a version tagged `（运行路径线索）` (path clue). Precedence: running file's package > path clue > installed package. `beam.smp` directories never supply a RabbitMQ version.
+  - For versionless source paths like `/usr/local/bin/redis-server`, the script **never guesses a version**: it logs a clear reason in **运行日志** so you can check once via a read-only client command (e.g. `redis-cli -p 6379 info server | grep '^redis_version:'`) and enter the version under **人工版本** (double-click row, plain version number only).
+- **Kafka/ZooKeeper `-sources.jar` false conflict fixed**: `-sources`, `-javadoc` and `-tests` classifier JARs in classpath are now ignored instead of being parsed as extra version strings and suppressing a valid Kafka version.
+- **Kibana bundled Node maps to Kibana**: `<dir>/node/bin/node` under a `kibana-X.Y.Z` directory with `bin/kibana` present is reported as middleware service `kibana` (package version if rpm-owned, otherwise directory version tagged `（运行路径线索）`) with its listener port (e.g. 5601) attributed to Kibana — instead of a misleading generic `node` row, and without reporting Kibana's version as a Node runtime version.
+- **Legacy shell compatibility and error detail**: removed compact nested `case` syntax rejected by CentOS 7's `bash 4.2` in `sh` mode; non-zero remote script exits now include the exit code and a short stderr excerpt in **运行日志**.
 
 ## What's new in v1.3.11
 
@@ -179,9 +192,9 @@ dotnet build -c Debug --no-restore --packages .packages -p:DefineConstants=QA
 # WinExe self-test: verify qa/tests.log contains only PASS lines
 & './bin/Debug/net10.0-windows/win-x64/LinuxInventory.exe' '--self-test'
 Get-Content ./qa/tests.log | Where-Object { -not $_.StartsWith('PASS ') }
-dotnet publish -c Release --no-restore --packages .packages -o ./artifacts/v1.3.11
+dotnet publish -c Release --no-restore --packages .packages -o ./artifacts/v1.3.12
 ./Package.ps1 -PackagesDirectory '.packages'
-./qa/ReleaseSmoke.ps1 -Version 1.3.11 -Isolated
+./qa/ReleaseSmoke.ps1 -Version 1.3.12 -Isolated
 ./qa/WindowsScriptTests.ps1
 ```
 
@@ -191,7 +204,7 @@ Simulated Linux collection test (connects to no real hosts) in Git Bash:
 bash RuntimeTests.sh
 ```
 
-Tests cover strict protocol validation, evidence precedence, MANIFEST conflict suppression, embedded library filtering, exact PID-to-port mapping, negative privacy assertions (paths/passwords must not leak), and launch/normal-exit smoke checks of the single-file executable. `Package.ps1` emits `THIRD-PARTY-NOTICES.txt` and `SHA256.txt` into `artifacts/v1.3.11`.
+Tests cover strict protocol validation, evidence precedence, MANIFEST conflict suppression, embedded library filtering, exact PID-to-port mapping, negative privacy assertions (paths/passwords must not leak), and launch/normal-exit smoke checks of the single-file executable. `Package.ps1` emits `THIRD-PARTY-NOTICES.txt` and `SHA256.txt` into `artifacts/v1.3.12`.
 
 ## Troubleshooting
 

@@ -1,4 +1,4 @@
-param([int]$PreviousTestId = 0,[string]$Version = '1.3.11',[switch]$Isolated)
+param([int]$PreviousTestId = 0,[string]$Version = '1.3.12',[switch]$Isolated)
 $ErrorActionPreference='Stop'
 Add-Type @'
 using System;

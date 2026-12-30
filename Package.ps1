@@ -1,8 +1,8 @@
 # Run after publishing the Release build. Compatible with Windows PowerShell 5.1 and 7.
 param(
-    [string]$PublishDirectory = 'artifacts/v1.3.11',
+    [string]$PublishDirectory = 'artifacts/v1.3.12',
     [string]$PackagesDirectory,
-    [string]$Version = '1.3.11'
+    [string]$Version = '1.3.12'
 )
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
