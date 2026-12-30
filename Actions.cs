@@ -75,9 +75,23 @@ internal sealed partial class MainForm
         var serviceRows=showPorts?[]:VisibleResults();var portRows=showPorts?VisiblePorts():[];
         int count=showPorts?portRows.Count:serviceRows.Count;var name=showPorts?"端口清单":"服务清单";
         if(count==0){Say("没有可导出的记录，请先完成查询或调整筛选。");return;}
+        bool ledger=false;
+        if(!showPorts){
+            using var opt=Box("导出服务清单",520,224);
+            Place(opt,Label($"导出当前筛选的 {count} 条服务，请选择表格格式：",10,false,Muted),22,14,476,30);
+            var rbLedger=new RadioButton{Text="台账三列：运行服务 / 服务用途概述 / 服务版本（可直接贴入台账）",Checked=true,Font=Face(10),ForeColor=Ink};
+            var rbDetail=new RadioButton{Text="详细五列：含服务器、完整版本依据、绑定说明和内嵌组件版本",Font=Face(10),ForeColor=Ink};
+            Place(opt,rbLedger,24,54,472,32);Place(opt,rbDetail,24,90,472,32);
+            Place(opt,Label("服务版本列格式：<服务>版本：<版本或无> 端口：<端口或无>，查不到填「无」。",9.2f,false,Muted),24,128,472,30);
+            var next=Accept(opt,"下一步",356,168);var cancel=Button("取消");cancel.DialogResult=DialogResult.Cancel;Place(opt,cancel,224,168,108,36);opt.CancelButton=cancel;
+            if(opt.ShowDialog(this)!=DialogResult.OK)return;ledger=rbLedger.Checked;
+        }
         using var dlg=new SaveFileDialog{Filter="Excel 工作簿 (*.xlsx)|*.xlsx|CSV 文件 (*.csv)|*.csv",FileName=name+"_"+DateTime.Now.ToString("yyyyMMdd_HHmmss"),Title=$"导出当前筛选的 {count} 条记录",AddExtension=true,OverwritePrompt=true};
         if(dlg.ShowDialog(this)!=DialogResult.OK)return;
-        try{if(showPorts)Export.WritePorts(dlg.FileName,portRows);else Export.Write(dlg.FileName,serviceRows);stage=$"已导出 {count} 条记录";Footer();Log(stage);}catch{Say("导出未完成，请检查目标路径或关闭已打开的表格。");}
+        try{
+            if(showPorts)Export.WritePorts(dlg.FileName,portRows);else if(ledger)Export.WriteLedger(dlg.FileName,serviceRows);else Export.Write(dlg.FileName,serviceRows);
+            stage=$"已导出 {count} 条记录"+(showPorts?"":ledger?"（台账三列）":"（详细五列）");Footer();Log(stage);
+        }catch{Say("导出未完成，请检查目标路径或关闭已打开的表格。");}
     }
     void Status(Device h,string state,string msg=""){
         h.Status=state;h.Message=msg;

@@ -1,8 +1,8 @@
-# Run with PowerShell 7 after publishing the Release build.
+# Run after publishing the Release build. Compatible with Windows PowerShell 5.1 and 7.
 param(
-    [string]$PublishDirectory = 'artifacts/v1.3.10',
+    [string]$PublishDirectory = 'artifacts/v1.3.11',
     [string]$PackagesDirectory,
-    [string]$Version = '1.3.10'
+    [string]$Version = '1.3.11'
 )
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
@@ -12,16 +12,16 @@ try {
     if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne "$Version.0") {
         throw "Expected LinuxInventory.exe version $Version.0"
     }
-    $assets = Get-Content -LiteralPath 'obj/project.assets.json' -Raw | ConvertFrom-Json -AsHashtable
+    $assets = Get-Content -LiteralPath 'obj/project.assets.json' -Raw | ConvertFrom-Json
     $roots = if ($PackagesDirectory) {
         (Resolve-Path -LiteralPath $PackagesDirectory).Path
-    } else { $assets.packageFolders.Keys }
+    } else { @($assets.packageFolders.PSObject.Properties.Name) }
 
     function Find-RestoredPackage([string]$id) {
         $prefix = "$id/"
-        $versioned = @($assets.libraries.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+        $versioned = @($assets.libraries.PSObject.Properties.Name | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
         if ($versioned.Count -eq 0) {
-            $versioned = @($assets.project.frameworks.Values | ForEach-Object { $_.downloadDependencies } |
+            $versioned = @($assets.project.frameworks.PSObject.Properties.Value | ForEach-Object { $_.downloadDependencies } |
                 Where-Object { $_.name -eq $id } | ForEach-Object { "$id/$(($_.version.Trim('[',']').Split(',')[0]).Trim())" } | Select-Object -Unique)
         }
         if ($versioned.Count -ne 1) { throw "Could not determine the restored version of $id." }

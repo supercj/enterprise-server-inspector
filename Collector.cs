@@ -19,7 +19,7 @@ internal static class Collector
         if(test&&lines.Length!=2)throw new InvalidDataException("测试连接返回异常");
         var packages=new Dictionary<string,HashSet<string>>();
         var builds=new Dictionary<string,SortedSet<string>>{
-            ["nginx"]=new(StringComparer.Ordinal),["java"]=new(StringComparer.Ordinal)
+            ["nginx"]=new(StringComparer.Ordinal),["java"]=new(StringComparer.Ordinal),["node"]=new(StringComparer.Ordinal)
         };
         var tcp=new SortedSet<int>();var udp=new SortedSet<int>();
         var listeners=new HashSet<Listener>();string socketSource="";
@@ -27,6 +27,9 @@ internal static class Collector
         var diskNginx=new SortedSet<string>(StringComparer.Ordinal);
         var javaPathVersions=new SortedSet<string>(StringComparer.Ordinal);
         var javaApps=new SortedSet<string>(StringComparer.Ordinal);
+        var manifestVersions=new Dictionary<string,string>(StringComparer.Ordinal);
+        var manifestConflict=new HashSet<string>(StringComparer.Ordinal);
+        var embeddedLibs=new Dictionary<string,SortedSet<string>>(StringComparer.Ordinal);
         var standaloneApps=new HashSet<string>(StringComparer.Ordinal);
         var defaultModeApps=new HashSet<string>(StringComparer.Ordinal);
         var boundPorts=new Dictionary<(string Type,string Name),HashSet<(string Protocol,int Port)>>();
@@ -38,12 +41,12 @@ internal static class Collector
         foreach(var line in lines.Skip(1).SkipLast(1)){
             var p=line.Split('\t');
             if(p.Length<3||p.Skip(1).Any(s=>s.Length>256||s.Any(char.IsControl))||p[1].Length is 0 or >255)throw new InvalidDataException("Linux 数据格式异常");
-            if(p.Length!=(p[0] switch{"SOCK"=>5,"OWN" or "JPORT" or "PGPORT"=>4,_=>3}))throw new InvalidDataException("Linux 数据字段数异常");
+            if(p.Length!=(p[0] switch{"SOCK"=>5,"OWN" or "JPORT" or "PGPORT" or "JLIB"=>4,_=>3}))throw new InvalidDataException("Linux 数据字段数异常");
             var key=p[1];
             switch(p[0]){
                 case "VER":
                     if(!builds.TryGetValue(key,out var set)||p[2].Length>64||
-                        !System.Text.RegularExpressions.Regex.IsMatch(p[2],key=="nginx"?@"^[0-9]{1,4}(\.[0-9]{1,4}){2,3}$":@"^[0-9][0-9A-Za-z.+_-]*$"))
+                        !System.Text.RegularExpressions.Regex.IsMatch(p[2],key=="nginx"?@"^[0-9]{1,4}(\.[0-9]{1,4}){2,3}$":key=="node"?@"^[0-9]{1,4}(\.[0-9]{1,4}){2}$":@"^[0-9][0-9A-Za-z.+_-]*$"))
                         throw new InvalidDataException("版本元数据格式异常");
                     set.Add(p[2]);break;
                 case "DISK":
@@ -58,7 +61,7 @@ internal static class Collector
                     if(key!="vm-agent"||!Match(p[2],@"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"))throw new InvalidDataException("代理程序名称格式异常");
                     agentNames.Add(p[2]);break;
                 case "OWN":
-                    if((key is not ("nginx" or "java" or "vm-agent" or "vm-agent-unit")&&!Catalog.PostgresUnit(key))||!Match(p[2],@"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,119}$")||!Match(p[3],@"^[A-Za-z0-9][A-Za-z0-9.+_~:-]{0,99}$"))
+                    if((key is not ("nginx" or "java" or "vm-agent" or "vm-agent-unit" or "redis-server" or "mysql" or "mariadb" or "mongod" or "memcached" or "apache2" or "haproxy" or "caddy" or "rabbitmq-server" or "node")&&!Catalog.PostgresUnit(key))||!Match(p[2],@"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,119}$")||!Match(p[3],@"^[A-Za-z0-9][A-Za-z0-9.+_~:-]{0,99}$")||(IsNativeOwnKey(key)&&!NativePackageMatches(key,p[2])))
                         throw new InvalidDataException("文件所属包格式异常");
                     if(Catalog.PostgresUnit(key)&&!Match(p[2],@"\A(?:postgresql[0-9]*-server|postgresql-[0-9]+(?:\.[0-9]+)?)\z"))
                         throw new InvalidDataException("PostgreSQL 服务端软件包名称异常");
@@ -69,6 +72,17 @@ internal static class Collector
                     if(p[2]=="standalone"||key=="nacos-standalone")standaloneApps.Add(key);
                     else defaultModeApps.Add(key);
                     javaApps.Add(key);break;
+                case "JMVER":
+                    if(!JavaIdentifier(key)||!Match(p[2],@"^[0-9][0-9A-Za-z.+_-]{0,63}$"))throw new InvalidDataException("JAR 清单版本格式异常");
+                    if(manifestVersions.TryGetValue(key,out var priorManifest)&&priorManifest!=p[2]){manifestVersions.Remove(key);manifestConflict.Add(key);}
+                    else if(!manifestConflict.Contains(key))manifestVersions[key]=p[2];
+                    break;
+                case "JLIB":
+                    if(!JavaIdentifier(key)||p[2] is not ("tomcat-embed-core" or "log4j-core" or "log4j")||!Match(p[3],@"^[0-9][0-9A-Za-z.+-]{0,63}$"))
+                        throw new InvalidDataException("内嵌组件版本格式异常");
+                    if(!embeddedLibs.TryGetValue(key,out var libset))embeddedLibs[key]=libset=new SortedSet<string>(StringComparer.Ordinal);
+                    if(libset.Count<16)libset.Add(p[2]+" "+p[3]);
+                    break;
                 case "JPORT": case "PGPORT":
                     if(socketSource is not ("ss" or "netstat")||
                         !(p[0] switch{"JPORT"=>javaApps.Contains(key),_=>units.Contains(key)&&Catalog.PostgresUnit(key)})||
@@ -106,6 +120,9 @@ internal static class Collector
                     "java-image"=>"Java 运行文件与磁盘路径无法核对，可能已更新或位于隔离环境",
                     "java-release"=>"Java release 文件缺失、不可读或没有可识别版本，已尝试所属软件包及目录线索",
                     "java-app"=>"部分 Java 进程没有可读的 JAR 或已知启动标识，具体应用无法拆分",
+                    "jar-tools"=>"目标机缺少 unzip 或 Python，未读取 JAR 清单与内嵌组件版本",
+                    "jar-inspect-limit"=>"待核对 JAR 超过 32 个，部分 JAR 清单与内嵌组件未读取",
+                    "jar-lib-limit"=>"内嵌组件记录超过上限，部分未列出",
                     "postgres-exe"=>"无法读取 PostgreSQL 运行文件所属服务端包，已检查对应的已安装包",
                     "nginx-meta"=>"部分 Nginx 进程无法读取对应的程序版本",
                     "nginx-exe"=>"当前 SSH 账号无法读取部分 Nginx 进程的运行文件，或进程已退出",
@@ -136,11 +153,14 @@ internal static class Collector
             if(!process&&!instance)registered.Add(info.Id);
             var matches=info.Packages.Where(packages.ContainsKey).SelectMany(k=>packages[k]).Distinct().ToArray();
             var ver=matches.Length==1?matches[0]+"（安装包）":"待确认";
+            if(IsNativeOwnKey(info.Id)&&owners.TryGetValue(info.Id,out var runPkgs))
+                ver=string.Join(", ",runPkgs.Select(p=>p.Version).Distinct().Order(StringComparer.Ordinal))+"（运行文件所属包）";
+            if(info.Id=="node"&&builds["node"].Count>0)ver=string.Join(", ",builds["node"])+"（运行路径线索）";
             string ports="";
             if(!instance&&socketSource!=""&&!(info.Id=="postgresql"&&hasPgUnits)&&!(info.Id=="java"&&javaApps.Count>0)){
                 // Exact process short name, or a built-in service alias. A templated unit requires its own mapping.
                 var matching=sortedListeners.Where(s=>s.Owner!="-"&&!name.Contains('@')&&
-                    (Catalog.SameService(name,s.Owner)||(name=="vm-agent"&&agentNames.Contains(s.Owner)))).ToList();
+                    (Catalog.SameService(name,s.Owner)||(name=="vm-agent"&&agentNames.Contains(s.Owner))||(info.Id=="rabbitmq-server"&&s.Owner=="beam.smp"&&owners.ContainsKey("rabbitmq-server")))).ToList();
                 ports=FormatPorts(matching.Where(s=>s.Protocol=="tcp").Select(s=>s.Port),matching.Where(s=>s.Protocol=="udp").Select(s=>s.Port));
             }
             if(info.Id=="postgresql"){
@@ -198,15 +218,21 @@ internal static class Collector
         }
         foreach(var n in units.Order(StringComparer.Ordinal))Add(n,false);
         foreach(var n in processes.Order(StringComparer.Ordinal))Add(n,true);
-        var applications=javaApps.Select(id=>(Id:id,Info:Catalog.JavaApp(id)));
-        foreach(var product in applications.GroupBy(a=>a.Info.Name,StringComparer.OrdinalIgnoreCase))
-        foreach(var app in product.GroupBy(a=>a.Info.Version)){
-            var info=app.First().Info;
+        var applications=javaApps.Select(id=>{
+            var bi=Catalog.JavaApp(id);
+            bool fromManifest=bi.Version==""&&manifestVersions.TryGetValue(id,out var mv);
+            return (Id:id,Name:bi.Name,Purpose:bi.Purpose,Kind:bi.Kind,Version:fromManifest?manifestVersions[id]:bi.Version,FromManifest:fromManifest);
+        });
+        foreach(var product in applications.GroupBy(a=>a.Name,StringComparer.OrdinalIgnoreCase))
+        foreach(var app in product.GroupBy(a=>a.Version)){
+            var first=app.First();
             var ports=Assigned("JPORT",app.Select(a=>a.Id));
-            var purpose=app.All(a=>standaloneApps.Contains(a.Id)&&!defaultModeApps.Contains(a.Id))?Catalog.JavaApp("nacos-standalone").Purpose:info.Purpose;
-            var evidence=app.All(a=>KafkaBrokerIdentifier(a.Id))?"（类路径 JAR 文件名）":"（JAR 文件名）";
-            rows.Add(new(host,info.Name,purpose,app.Key==""?"未取得应用版本":app.Key+evidence,info.Kind,"Java 进程",
-                ports!=""?ports:socketSource==""?"未取得监听数据":"未匹配该进程端口") { Instance=app.Key });
+            var purpose=app.All(a=>standaloneApps.Contains(a.Id)&&!defaultModeApps.Contains(a.Id))?Catalog.JavaApp("nacos-standalone").Purpose:first.Purpose;
+            var evidence=app.All(a=>KafkaBrokerIdentifier(a.Id)||ZooKeeperIdentifier(a.Id))?"（类路径 JAR 文件名）":app.All(a=>a.FromManifest)?"（JAR 清单）":"（JAR 文件名）";
+            var comps=new SortedSet<string>(StringComparer.Ordinal);
+            foreach(var a in app)if(embeddedLibs.TryGetValue(a.Id,out var libs))foreach(var lib in libs)if(comps.Count<24)comps.Add(lib);
+            rows.Add(new(host,first.Name,purpose,first.Version==""?"未取得应用版本":first.Version+evidence,first.Kind,"Java 进程",
+                ports!=""?ports:socketSource==""?"未取得监听数据":"未匹配该进程端口") { Instance=first.Version, Components=FormatComponents(comps) });
         }
         if(rows.Any(r=>Catalog.Identify(r.Service).Id=="nginx"&&r.Ports=="未取得监听数据")&&!incomplete.Contains("sockets"))warnings.Add("未读到 Nginx 监听端口，请核对进程可见性及 ss 或 netstat 可用性");
         if(rows.Any(r=>Catalog.Identify(r.Service).Id=="nginx"&&r.Version is "待确认" or "未取得程序版本" or "候选版本不一致"))warnings.Add("Nginx 运行版本缺少可靠证据，请核对运行文件读取权限及安装台账");
@@ -229,7 +255,27 @@ internal static class Collector
         }
         return new(actual,rows,string.Join("，",warnings.Distinct()),sortedListeners,partial?sourceLabel+"（部分结果）":sourceLabel);
     }
-    static bool JavaIdentifier(string value)=>value=="nacos-standalone"||KafkaBrokerIdentifier(value)||Match(value,@"\A[A-Za-z0-9][A-Za-z0-9_.+-]{0,123}\.jar\z");
+    static string FormatComponents(SortedSet<string> values){
+        if(values.Count==0)return "";
+        int Rank(string k)=>k switch{"tomcat-embed-core"=>0,"log4j-core"=>1,_=>2};
+        return string.Join("; ",values.GroupBy(c=>c.Split(' ')[0]).OrderBy(g=>Rank(g.Key)).ThenBy(g=>g.Key,StringComparer.Ordinal)
+            .Select(g=>g.Key+" "+string.Join(", ",g.Select(c=>c[(c.IndexOf(' ')+1)..]).Order(StringComparer.Ordinal))));
+    }
+    static bool IsNativeOwnKey(string key)=>key is "redis-server" or "mysql" or "mariadb" or "mongod" or "memcached" or "apache2" or "haproxy" or "caddy" or "rabbitmq-server" or "node";
+    static bool NativePackageMatches(string key,string package)=>key switch{
+        "redis-server"=>package is "redis" or "redis-server",
+        "mysql"=>package is "mysql-server" or "mysql-community-server",
+        "mariadb"=>package is "mariadb-server" or "MariaDB-server",
+        "mongod"=>package is "mongodb-org-server" or "mongodb-server" or "mongodb-server-core",
+        "memcached"=>package=="memcached",
+        "apache2"=>package is "httpd" or "apache2",
+        "haproxy"=>package=="haproxy",
+        "caddy"=>package=="caddy",
+        "rabbitmq-server"=>package=="rabbitmq-server",
+        "node"=>package is "nodejs" or "node",
+        _=>false};
+    static bool ZooKeeperIdentifier(string value)=>Match(value,@"\Azookeeper\.ZK(?:@[0-9]+(?:\.[0-9]+)+(?:[.+_-][A-Za-z0-9]+)*)?\z");
+    static bool JavaIdentifier(string value)=>value=="nacos-standalone"||KafkaBrokerIdentifier(value)||ZooKeeperIdentifier(value)||Match(value,@"\A[A-Za-z0-9][A-Za-z0-9_.+-]{0,123}\.jar\z");
     static bool KafkaBrokerIdentifier(string value)=>value=="kafka.Kafka"||(value.Length<=76&&
         Match(value,@"\Akafka\.Kafka@[0-9]+(?:\.[0-9]+)+(?:[.+_-][A-Za-z0-9]+)*\z"));
     static bool Match(string value,string pattern)=>System.Text.RegularExpressions.Regex.IsMatch(value,pattern,System.Text.RegularExpressions.RegexOptions.CultureInvariant);

@@ -11,7 +11,7 @@ fi
 pg_units=$(printf '%s\n' "$units" | awk '$1 ~ /^postgresql(-[0-9]+([.][0-9]+)?|@[0-9]+([.][0-9]+)?-[A-Za-z0-9_.-]+)?[.]service$/ && $2=="loaded" && $3=="active" && $4=="running" {sub(/[.]service$/,"",$1);if(++n<=32)print $1;else {print "LIMIT";exit}}')
 case "$pg_units" in *LIMIT) printf 'WARN\tpostgres-unit-limit\t-\n'; pg_units=${pg_units%LIMIT};; esac
 if [ "$1" = apps ]; then
-    names=java,node,nodejs,python,python2,python2.7,python3,python3.6,python3.7,python3.8,python3.9,python3.10,python3.11,python3.12,python3.13,python3.14,dotnet,nginx,httpd,apache2,php-fpm,gunicorn,uwsgi,redis-server,redis-sentinel,mysqld,mariadbd,postgres,postmaster,mongod,haproxy,memcached,dockerd,containerd,beam.smp,tomcat,caddy,pm2,uvicorn,filebeat
+    names=java,node,nodejs,python,python2,python2.7,python3,python3.6,python3.7,python3.8,python3.9,python3.10,python3.11,python3.12,python3.13,python3.14,dotnet,nginx,httpd,apache2,php-fpm,gunicorn,uwsgi,redis-server,redis-sentinel,mysqld,mariadbd,postgres,postmaster,mongod,haproxy,memcached,dockerd,containerd,beam.smp,tomcat,caddy,pm2,uvicorn,filebeat,node,nodejs
     if [ -n "$2" ]; then names="$names,$2"; fi
 else
     names=$(printf '%s\n' "$units" | awk '$1=="nginx.service" || $1=="java.service" {sub(/[.]service$/,"",$1); print sep $1; sep=","}' | tr -d '\n')
@@ -41,28 +41,35 @@ java_release() {
 }
 java_name() {
     head -c 32768 "/proc/$1/cmdline" 2>/dev/null | awk '
-      function kafka_version(cp,    items,n,i,s,v,found) {
+      function classpath_ver(cp, re, strip_prefix,    items,n,i,s,v,found) {
         n=split(cp,items,":");found="";
         for(i=1;i<=n;i++) {
           s=items[i];sub(/^.*\//,"",s);
           if(s=="*") return "";
-          if(s !~ /^kafka_[0-9]+([.][0-9]+)+-[0-9]+([.][0-9]+)+([.+_-][A-Za-z0-9]+)*[.]jar$/) continue;
-          v=s;sub(/^kafka_[0-9.]+-/,"",v);sub(/[.]jar$/,"",v);
+          if(s !~ re) continue;
+          v=s;sub(strip_prefix,"",v);sub(/[.]jar$/,"",v);
           if(length(v)>64 || (found!="" && v!=found)) return "";
           found=v;
         }
         return found;
       }
+      function kafka_version(cp) {
+        return classpath_ver(cp, "^kafka_[0-9]+([.][0-9]+)+-[0-9]+([.][0-9]+)+([.+_-][A-Za-z0-9]+)*[.]jar$", "^kafka_[0-9.]+-");
+      }
+      function zk_version(cp) {
+        return classpath_ver(cp, "^zookeeper-[0-9]+([.][0-9]+)+([.+_-][A-Za-z0-9]+)*[.]jar$", "^zookeeper-");
+      }
       BEGIN {RS=sprintf("%c",0)}
       NR==1 {next}
       broker {confirmed_broker=1;exit}
+      zkmain {confirmed_zk=1;exit}
       NR>256 {exit}
-      classpath {kv=kafka_version($0);classpath=0;next}
-      /^--class-path=/ && !jar && !skip {kv=kafka_version(substr($0,14));next}
+      classpath {kv=kafka_version($0);zv=zk_version($0);classpath=0;next}
+      /^--class-path=/ && !jar && !skip {kv=kafka_version(substr($0,14));zv=zk_version(substr($0,14));next}
       length($0)>4096 {exit}
       jar {
         s=$0;sub(/^.*\//,"",s);
-        if(length(s)<=128 && s~/^[A-Za-z0-9][A-Za-z0-9_.+-]*[.]jar$/) f=s;
+        if(length(s)<=128 && s~/^[A-Za-z0-9][A-Za-z0-9_.+-]*[.]jar$/) {f=s;if($0~/^\// && length($0)<=1024)jp=$0}
         exit
       }
       skip {skip=0;next}
@@ -72,23 +79,119 @@ java_name() {
       $0~/^(-cp|-classpath|--class-path)$/ {classpath=1;next}
       $0~/^(-p|--module-path|--add-opens|--add-exports|--add-reads|--patch-module)$/ {skip=1;next}
       $0=="kafka.Kafka" {broker=1;next}
+      $0=="org.apache.zookeeper.server.quorum.QuorumPeerMain" || $0=="org.apache.zookeeper.server.ZooKeeperServerMain" {zkmain=1;next}
       $0!~/^-/ {exit}
       END {
-        if (confirmed_broker) printf "kafka.Kafka%s\t-\n",(kv!="" ? "@" kv : "");
-        else if (f!="") printf "%s\t%s\n",f,(nacos && f ~ /^nacos(-server)?(-[0-9]+([.][0-9]+)+([.+_-][A-Za-z0-9]+)*)?[.]jar$/ ? "standalone" : "-");
-        else if (nacos) print "nacos-standalone\t-";
+        if (confirmed_broker) printf "kafka.Kafka%s\t-\t\n",(kv!="" ? "@" kv : "");
+        else if (confirmed_zk) printf "zookeeper.ZK%s\t-\t\n",(zv!="" ? "@" zv : "");
+        else if (f!="") printf "%s\t%s\t%s\n",f,(nacos && f ~ /^nacos(-server)?(-[0-9]+([.][0-9]+)+([.+_-][A-Za-z0-9]+)*)?[.]jar$/ ? "standalone" : "-"),jp;
+        else if (nacos) print "nacos-standalone\t-\t";
       }'
 }
+
+# Bounded read-only zip entry reads. Never extract to disk or launch Java.
+run_bounded() {
+    if command -v timeout >/dev/null 2>&1; then timeout 5 "$@" 2>/dev/null; else "$@" 2>/dev/null; fi
+}
+py_zip_entry='
+import sys, zipfile
+try:
+    with zipfile.ZipFile(sys.argv[1]) as z, z.open(sys.argv[2]) as f:
+        sys.stdout.buffer.write(f.read(65536))
+except Exception:
+    pass'
+py_boot_libs='
+import sys, zipfile, re
+pat = re.compile(r"^BOOT-INF/lib/(tomcat-embed-core|log4j-core|log4j)-[0-9][^/]*[.]jar$")
+try:
+    n = 0
+    with zipfile.ZipFile(sys.argv[1]) as z:
+        for name in z.namelist():
+            if pat.match(name):
+                print(name)
+                n += 1
+                if n >= 64: break
+except Exception:
+    pass'
+
+jar_entry_stream() {
+    if command -v unzip >/dev/null 2>&1; then
+        run_bounded unzip -p "$1" "$2"
+    else
+        pybin=$(command -v python3 2>/dev/null || command -v python 2>/dev/null)
+        [ -n "$pybin" ] || return 1
+        run_bounded "$pybin" -c "$py_zip_entry" "$1" "$2"
+    fi
+}
+jar_manifest_version() {
+    jar_entry_stream "$1" META-INF/MANIFEST.MF | head -c 65536 | awk '
+      { sub(/\r$/,"") }
+      /^Implementation-Version:/ { v=substr($0,24); sub(/^[ \t]+/,"",v); sub(/[ \t]+$/,"",v); cont=1; next }
+      cont && /^ / { v=v substr($0,2); next }
+      { cont=0 }
+      END {
+          if (v ~ /^v[0-9]/) v=substr(v,2)
+          if (v ~ /^[0-9][0-9A-Za-z.+_-]*$/ && length(v)<=64) print v
+      }'
+}
+boot_lib_entries() {
+    if command -v unzip >/dev/null 2>&1; then
+        run_bounded unzip -l "$1" | awk 'NF>=4 { n=$NF; if (n ~ /^BOOT-INF\/lib\/(tomcat-embed-core|log4j-core|log4j)-[0-9][^\/]*[.]jar$/) print n }' | head -n 64
+    else
+        pybin=$(command -v python3 2>/dev/null || command -v python 2>/dev/null)
+        [ -n "$pybin" ] || return 1
+        run_bounded "$pybin" -c "$py_boot_libs" "$1"
+    fi
+}
+boot_lib_records() {
+    # $1 = local JAR path, $2 = public JAR identifier; only lib artifact names and versions leave this function.
+    boot_lib_entries "$1" | awk -v app="$2" -F / '
+      { b=$NF; kind=""; ver="" }
+      b ~ /^tomcat-embed-core-[0-9]/ { kind="tomcat-embed-core"; ver=b; sub(/^tomcat-embed-core-/,"",ver); sub(/[.]jar$/,"",ver) }
+      b ~ /^log4j-core-[0-9]/ { kind="log4j-core"; ver=b; sub(/^log4j-core-/,"",ver); sub(/[.]jar$/,"",ver) }
+      b ~ /^log4j-[0-9]/ && b !~ /^log4j-core-/ { kind="log4j"; ver=b; sub(/^log4j-/,"",ver); sub(/[.]jar$/,"",ver) }
+      kind!="" && ver ~ /^[0-9][0-9A-Za-z.+-]*$/ && length(ver)<=64 { print "JLIB\t" app "\t" kind "\t" ver }'
+}
+
 bind_map=
 if [ "$1" = apps ]; then
     java_ids=$(printf '%s\n' "$procs" | awk 'NF==3 && $1~/^[0-9]+$/ && $2=="java" && $3!~/^[ZX]/ {if(++n<=96)print $1;else {print "LIMIT";exit}}')
+    jar_seen=' ';jar_count=0;lib_count=0;zip_tools=0
+    if command -v unzip >/dev/null 2>&1 || [ -n "$(command -v python3 2>/dev/null || command -v python 2>/dev/null)" ]; then zip_tools=1;fi
     for jid in $java_ids; do
         if [ "$jid" = LIMIT ]; then printf 'WARN\tjava-limit\t-\n';break;fi
         app_record=$(java_name "$jid")
         if [ -n "$app_record" ]; then
             app=$(printf '%s\n' "$app_record" | cut -f 1)
-            printf 'JAPP\t%s\n' "$app_record"
+            flag=$(printf '%s\n' "$app_record" | cut -f 2)
+            jp=$(printf '%s\n' "$app_record" | cut -f 3)
+            case "$flag" in -|standalone) ;; *) flag=-;; esac
+            printf 'JAPP\t%s\t%s\n' "$app" "$flag"
             bind_map="$bind_map,$jid:JPORT:$app"
+            case "$jp" in
+                /*)
+                    if [ -f "$jp" ] && [ -r "$jp" ]; then
+                        jident=$(stat -Lc '%d:%i' "$jp" 2>/dev/null) || jident=
+                        case "$jar_seen" in *" $jident "*) continue;; esac
+                        if [ -z "$jident" ]; then continue;fi
+                        if [ "$jar_count" -ge 32 ]; then printf 'WARN\tjar-inspect-limit\t-\n';continue;fi
+                        jar_seen="$jar_seen$jident ";jar_count=$((jar_count+1))
+                        if [ "$zip_tools" = 0 ]; then
+                            printf 'WARN\tjar-tools\t-\n';continue
+                        fi
+                        jmver=$(jar_manifest_version "$jp")
+                        [ -z "$jmver" ] || printf 'JMVER\t%s\t%s\n' "$app" "$jmver"
+                        if [ "$lib_count" -lt 512 ]; then
+                            jlibs=$(boot_lib_records "$jp" "$app")
+                            if [ -n "$jlibs" ]; then
+                                lc=$(printf '%s\n' "$jlibs" | wc -l | tr -d ' ')
+                                if [ $((lib_count+lc)) -le 512 ]; then
+                                    printf '%s\n' "$jlibs";lib_count=$((lib_count+lc))
+                                else printf 'WARN\tjar-lib-limit\t-\n';fi
+                            fi
+                        else printf 'WARN\tjar-lib-limit\t-\n';fi
+                    fi;;
+            esac
         else
             printf 'WARN\tjava-app\t-\n'
         fi
@@ -255,6 +358,54 @@ if [ "$nginx_has_version" = 0 ] && { printf '%s\n' "$procs" | awk '$2=="nginx" &
       done
 fi
 
+if [ "$1" = apps ] && [ -n "$procs" ]; then
+    nat_seen=' ';nat_count=0;node_path_done=0
+    for tool in redis-server mysqld mariadbd mongod memcached httpd apache2 haproxy caddy beam.smp node nodejs; do
+        tids=$(printf '%s\n' "$procs" | awk -v t="$tool" '$2==t && $1~/^[0-9]+$/ && $3!~/^[ZX]/ {print $1}')
+        for npid in $tids; do
+            [ "$nat_count" -lt 48 ] || break
+            np_exe=/proc/$npid/exe
+            target=$(readlink "$np_exe" 2>/dev/null) || continue
+            case "$tool" in node|nodejs) ;; *)
+                case "$target" in /*/redis-server|/*/mysqld|/*/mariadbd|/*/mongod|/*/memcached|/*/httpd|/*/apache2|/*/haproxy|/*/caddy|/*/beam.smp) ;; *) continue;; esac;;
+            esac
+            case "$target" in *[!A-Za-z0-9_./+:-]*) continue;; esac
+            nat_ident=$(stat -Lc '%d:%i' "$np_exe" 2>/dev/null) || continue
+            case "$nat_seen" in *" $nat_ident "*) continue;; esac
+            nat_seen="$nat_seen$nat_ident ";nat_count=$((nat_count+1))
+            natpkg=$(owner_package "$target" 2>/dev/null)
+            if [ -n "$natpkg" ]; then
+                printf '%s\n' "$natpkg" | awk -F '\t' -v tool="$tool" '
+                  NF==2 {
+                    p=$1;v=$2;key="";
+                    if(tool=="redis-server" && p~/^(redis|redis-server)$/)key="redis-server";
+                    else if(tool=="mysqld" && p~/^(mysql-server|mysql-community-server)$/)key="mysql";
+                    else if(tool=="mysqld" && p~/^(mariadb-server|MariaDB-server)$/)key="mariadb";
+                    else if(tool=="mariadbd" && p~/^(mariadb-server|MariaDB-server)$/)key="mariadb";
+                    else if(tool=="mongod" && p~/^(mongodb-org-server|mongodb-server|mongodb-server-core)$/)key="mongod";
+                    else if(tool=="memcached" && p=="memcached")key="memcached";
+                    else if((tool=="httpd"||tool=="apache2") && p~/^(httpd|apache2)$/)key="apache2";
+                    else if(tool=="haproxy" && p=="haproxy")key="haproxy";
+                    else if(tool=="caddy" && p=="caddy")key="caddy";
+                    else if(tool=="beam.smp" && p=="rabbitmq-server")key="rabbitmq-server";
+                    else if((tool=="node"||tool=="nodejs") && p~/^(nodejs|node)$/)key="node";
+                    if(key!="" && v~/^[0-9A-Za-z][0-9A-Za-z.+_~:-]*$/ && length(v)<=100)printf "OWN\t%s\t%s\t%s\n",key,p,v
+                  }'
+            fi
+            if [ "$node_path_done" = 0 ] && { [ "$tool" = node ] || [ "$tool" = nodejs ]; }; then
+                # Directory clue from the running executable path (e.g. nvm). Only the numeric version is emitted.
+                nv=$(printf '%s\n' "$target" | awk '
+                  match($0, /\/\.?nvm\/versions\/node\/v[0-9]+\.[0-9]+\.[0-9]+(\/|$)/) { s=substr($0,RSTART,RLENGTH); sub(/^.*node\/v/,"",s); sub(/[^0-9.].*$/,"",s); print s; exit }
+                  match($0, /\/node-v[0-9]+\.[0-9]+\.[0-9]+[^\/]*\/bin\//) { s=substr($0,RSTART,RLENGTH); sub(/^\/node-v/,"",s); sub(/[^0-9.].*$/,"",s); print s; exit }
+                ')
+                if [ -n "$nv" ] && printf '%s\n' "$nv" | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ && length($0)<=40 {ok=1} END{exit !ok}'; then
+                    printf 'VER\tnode\t%s\n' "$nv";node_path_done=1
+                fi
+            fi
+        done
+    done
+fi
+
 if printf '%s\n' "$units" | awk '$1=="vm-agent.service" {found=1} END {exit !found}'; then
     meta=$(systemctl show -p MainPID -p SourcePath -p FragmentPath vm-agent.service 2>/dev/null)
     agent_pid=$(printf '%s\n' "$meta" | awk -F = '$1=="MainPID" && $2~/^[1-9][0-9]*$/ {print $2;exit}')
@@ -353,7 +504,7 @@ else
     else printf 'WARN\tsockets\t-\n';fi
 fi
 set -- redis redis-server redis-sentinel rabbitmq-server kafka confluent-kafka mysql-server mysql-community-server mariadb-server MariaDB-server nginx nginx-core nginx-full nginx-light nginx-extras openresty tengine httpd apache2 memcached haproxy mongodb-org-server docker-ce docker.io containerd.io containerd postfix net-snmp snmpd chrony openssh-server audit auditd cronie cron rsyslog tuned irqbalance rpcbind gssproxy polkit dbus lvm2 systemd caddy
-set -- "$@" filebeat fluent-bit postgresql-server
+set -- "$@" filebeat fluent-bit postgresql-server zookeeper nodejs
 pgargs=$(printf '%s\n' "$pg_units" | awk 'sub(/^postgresql[-@]/,""){sub(/-.*/,"");if(length<=10 && !seen[$0]++){print "postgresql-"$0;gsub(/[.]/,"");print "postgresql"$0"-server"}}')
 set -- "$@" $pgargs
 if command -v dpkg-query >/dev/null 2>&1; then

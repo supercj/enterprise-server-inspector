@@ -1,4 +1,4 @@
-param([int]$PreviousTestId = 0,[string]$Version = '1.3.10',[switch]$Isolated)
+param([int]$PreviousTestId = 0,[string]$Version = '1.3.11',[switch]$Isolated)
 $ErrorActionPreference='Stop'
 Add-Type @'
 using System;
@@ -15,7 +15,8 @@ public static class InventorySmokeWindows {
     public static Dictionary<IntPtr,string> ForProcess(int process) {
         var matches = new Dictionary<IntPtr,string>();
         EnumWindows((window, state) => {
-            GetWindowThreadProcessId(window, out int owner);
+            int owner;
+            GetWindowThreadProcessId(window, out owner);
             if (owner == process) {
                 var caption = new StringBuilder(512);
                 if (GetWindowText(window, caption, caption.Capacity) != 0) matches.Add(window, caption.ToString());

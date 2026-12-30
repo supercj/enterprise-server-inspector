@@ -19,7 +19,7 @@ internal sealed partial class MainForm
         var host=store.Hosts.Single(h=>h.Name==row.Host);
         var raw=host.Rows.First(r=>r.Key==row.Key);
         var prior=raw.ReviewFor(host);
-        using var dlg=Box("校对服务信息",554,364);
+        using var dlg=Box("校对服务信息",554,410);
         Place(dlg,Label(row.Host+"   /   "+row.Service+"   ·   "+row.Source,10.4f,true,Blue),20,12,512,38);
         var kind=UI.Select(Catalog.Kinds);kind.SelectedItem=row.Kind;
         var purpose=UI.Text();purpose.Text=row.Purpose;purpose.MaxLength=120;
@@ -28,9 +28,11 @@ internal sealed partial class MainForm
         Place(dlg,Label("用途概述"),20,107,102,32);Place(dlg,purpose,129,107,397,32);
         Place(dlg,Label("人工版本"),20,153,102,32);Place(dlg,version,129,153,397,32);
         Place(dlg,Label("自动版本  "+raw.Version,9.5f,false,Muted),20,194,505,28);
-        Place(dlg,Label(raw.NeedsReview(host)?"自动版本与原校对不一致。请核实后保存，或清空人工版本以沿用自动识别。":"仅在本机保存。多版本 Java 应用分别校对；自动版本变化时将提示复核。",9.4f,false,Muted),20,221,513,60);
-        var clear=Button("恢复自动识别");clear.Enabled=prior!=null;clear.DialogResult=DialogResult.Retry;Place(dlg,clear,20,300,138,36);
-        var cancel=Button("取消");cancel.DialogResult=DialogResult.Cancel;dlg.CancelButton=cancel;Place(dlg,cancel,281,300,106,36);Accept(dlg,"保存校对",400,300);
+        var compBox=UI.Text();compBox.ReadOnly=true;compBox.Text=raw.Components==""?"未识别到 Spring Boot 内嵌 Tomcat / log4j 组件（非 Spring Boot 应用或读取受限）":raw.Components;Place(dlg,compBox,129,225,397,30);
+        Place(dlg,Label("内嵌组件"),20,224,102,32);tip.SetToolTip(compBox,raw.Components==""?"非 Spring Boot JAR 或内嵌组件未识别":raw.Components);
+        Place(dlg,Label(raw.NeedsReview(host)?"自动版本与原校对不一致。请核实后保存，或清空人工版本以沿用自动识别。":"仅在本机保存。多版本 Java 应用分别校对；自动版本变化时将提示复核。",9.4f,false,Muted),20,264,513,60);
+        var clear=Button("恢复自动识别");clear.Enabled=prior!=null;clear.DialogResult=DialogResult.Retry;Place(dlg,clear,20,346,138,36);
+        var cancel=Button("取消");cancel.DialogResult=DialogResult.Cancel;dlg.CancelButton=cancel;Place(dlg,cancel,281,346,106,36);Accept(dlg,"保存校对",400,346);
         var response=dlg.ShowDialog(this);
         if(response is not (DialogResult.OK or DialogResult.Retry))return;
         var updated=response==DialogResult.Retry?null:new Review(kind.Text,string.IsNullOrWhiteSpace(purpose.Text)?"待确认":purpose.Text.Trim(),version.Text.Trim());

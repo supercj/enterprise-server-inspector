@@ -51,11 +51,12 @@ internal static class Catalog
         Add("mysql mysqld",Middleware,"MySQL 关系型数据库","mysql-community-server","mysql-server");
         Add("mariadb mariadbd",Middleware,"MariaDB 关系型数据库","mariadb-server","MariaDB-server");
         Add("postgresql postgres postmaster",Middleware,"PostgreSQL 关系型数据库","postgresql-server");
-        Add("mongod",Middleware,"MongoDB 文档数据库","mongodb-org-server");
+        Add("mongod",Middleware,"MongoDB 文档数据库","mongodb-org-server","mongodb-server");
         Add("nginx",Middleware,"Web 服务或反向代理","nginx-core","nginx","nginx-full","nginx-light","nginx-extras","openresty","tengine");
         Add("apache2 httpd",Middleware,"Apache Web 服务","apache2","httpd");
         Add("caddy",Middleware,"Web 服务或反向代理","caddy");
         Add("kafka kafka-server confluent-kafka",Middleware,"消息与事件流处理","kafka","confluent-kafka");
+        Add("zookeeper zookeeper-server",Middleware,"分布式协调服务（ZooKeeper）","zookeeper");
         Add("rabbitmq-server rabbitmq",Middleware,"RabbitMQ 消息队列","rabbitmq-server");
         Add("apollo-portal",Middleware,"Apollo 配置中心的管理控制台");
         Add("apollo-service",Middleware,"Apollo 配置中心服务端，具体组件以部署为准");
@@ -70,7 +71,7 @@ internal static class Catalog
         foreach(var server in new[]{"gunicorn","uwsgi","uvicorn"})Add(server,Middleware,"Web 应用运行服务");
         Add("pm2",Ops,"管理应用进程");
         Add("java",Unknown,"Java 运行进程，具体应用待确认");
-        Add("node nodejs",Unknown,"Node.js 运行进程，具体应用待确认");
+        Add("node nodejs",Middleware,"Node.js 运行环境，具体应用以脚本与端口为准","nodejs","node");
         Add("python",Unknown,"Python 运行进程，具体用途待确认");
         Add("dotnet",Unknown,".NET 运行进程，具体应用待确认");
         Add("beam.smp",Unknown,"Erlang 运行进程，具体应用待确认");
@@ -93,6 +94,8 @@ internal static class Catalog
         if(id=="nacos-standalone")return ("Nacos","注册与配置中心，进程启动标记显示为单机模式",Middleware,"");
         if(id=="kafka.Kafka"||id.StartsWith("kafka.Kafka@",StringComparison.Ordinal))
             return ("kafka",Items["kafka"].Purpose,Middleware,id.Length==11?"":id[12..]);
+        if(id=="zookeeper.ZK"||id.StartsWith("zookeeper.ZK@",StringComparison.Ordinal))
+            return ("zookeeper",Items["zookeeper"].Purpose,Middleware,id.StartsWith("zookeeper.ZK@",StringComparison.Ordinal)?id["zookeeper.ZK@".Length..]:"");
         var name=id[..^4];
         var match=System.Text.RegularExpressions.Regex.Match(name,@"\A(.+?)-([0-9]+(?:\.[0-9]+)+(?:[.+_-][A-Za-z0-9]+)*)\z");
         var product=match.Success?match.Groups[1].Value:name;
@@ -101,6 +104,7 @@ internal static class Catalog
             return (product,apollo.Purpose,apollo.Kind,version);
         return product.ToLowerInvariant() switch{
             "nacos-server" or "nacos" => ("Nacos","服务注册与配置中心",Middleware,version),
+            "zookeeper" => ("zookeeper",Items["zookeeper"].Purpose,Middleware,version),
             _ => (product,"独立运行的 Java 应用，具体用途未核实",Business,version)
         };
     }

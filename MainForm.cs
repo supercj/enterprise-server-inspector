@@ -74,7 +74,7 @@ internal sealed partial class MainForm:Form
     int Px(int n)=>(int)Math.Round(n*DeviceDpi/96d);
     void Pos(Control c,int x,int y,int w,int h)=>c.SetBounds(Px(x),Px(y),Math.Max(1,Px(w)),Math.Max(1,Px(h)));
     public MainForm(Store source){
-        store=source;Text="Linux 服务盘点助手  1.3.10";Font=Face();Icon=AppIcon();BackColor=Bg;StartPosition=FormStartPosition.CenterScreen;
+        store=source;Text="Linux 服务盘点助手  1.3.11";Font=Face();Icon=AppIcon();BackColor=Bg;StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         MinimumSize=new Size(Math.Min(Px(1080),area.Width),Math.Min(Px(706),area.Height));
@@ -96,7 +96,7 @@ internal sealed partial class MainForm:Form
         results.CellDoubleClick+=(_,e)=>{if(e.RowIndex>=0)ReviewSelected();};legacy.Click+=(_,_)=>LoadLegacy();
         tip.SetToolTip(legacy,"从选定的本机加密配置导入已配置的 Linux 主机，跳过已维护的主机");
         tip.SetToolTip(review,"双击一行，可在本机校对分类、用途和版本");
-        tip.SetToolTip(copyServices,"复制筛选结果，每台服务器一行。左列为服务名，右列为版本和端口，同一台的多条服务在单元格内换行。");
+        tip.SetToolTip(copyServices,"复制筛选结果，每台服务器一行。左列为服务名，右列为 <服务>版本：… 端口：…，同一台的多条服务在单元格内换行，可分别贴入台账运行服务列和服务版本列。");
         tip.SetToolTip(category,"勾选分类以筛选显示、复制和导出。默认：业务服务、中间件");Add(footer,progress,summary,counts);
         grid.Columns.Insert(0,new DataGridViewCheckBoxColumn{AutoSizeMode=DataGridViewAutoSizeColumnMode.None,Width=40,Resizable=DataGridViewTriState.False,DefaultCellStyle=new(){Alignment=DataGridViewContentAlignment.MiddleCenter,Padding=Padding.Empty}});
         grid.Controls.Add(mark);mark.BringToFront();mark.Click+=(_,_)=>{foreach(DataGridViewRow row in grid.Rows){var h=(Device)row.Tag!;if(mark.Checked)picked.Add(h);else picked.Remove(h);row.Cells[0].Value=mark.Checked;}RefreshSelection();};
@@ -109,6 +109,7 @@ internal sealed partial class MainForm:Form
         grid.CurrentCellChanged+=(_,_)=>{if(!loading && grid.CurrentRow?.Tag is Device h && h!=selected){hostOnly=true;ShowDevice(h);}};
         results.CellFormatting+=(_,e)=>{if((e.ColumnIndex is 2 or 4 or 5)&&Equals(e.Value,"待确认"))e.CellStyle!.SelectionForeColor=e.CellStyle.ForeColor=Color.FromArgb(157,98,11);};
         results.Columns[5].ToolTipText="仅汇总能归属该服务的本机端口。完整记录见「本机端口」。";
+        results.Columns[4].ToolTipText="双击可在校对窗口查看内嵌 Tomcat/log4j 组件版本。";
         portsGrid.Columns[4].ToolTipText="绑定范围仅描述主机本地套接字，不代表网络可达性。";
         portsGrid.Columns[5].ToolTipText="系统返回的进程短名。当前账号看不到归属时仍列出端口。";
         results.Columns[4].DefaultCellStyle.WrapMode=results.Columns[5].DefaultCellStyle.WrapMode=DataGridViewTriState.True;
@@ -125,7 +126,7 @@ internal sealed partial class MainForm:Form
         logTab.Click+=(_,_)=>Switch(true);resultTab.Click+=(_,_)=>Switch(false);portsTab.Click+=(_,_)=>Switch(false,true);
         timer.Tick+=(_,_)=>Footer();FormClosing+=ClosingWindow;
         FormClosed+=(_,_)=>{timer.Dispose();tip.Dispose();};
-        tip.SetToolTip(mark,"全选或取消当前列表。切换筛选会保留已勾选的服务器。");tip.SetToolTip(test,"使用当前配置进行一次身份验证，不查询服务。修改后测试会先保存配置。");tip.SetToolTip(protect,"固定只读查询。建议使用专用低权限账号，连接和读取将留下审计记录。");tip.SetToolTip(pin,"填写运维台账中的 SHA256 主机指纹，或使用测试连接进行首次核对。");tip.SetToolTip(export,"导出下方符合搜索条件的服务记录。不会导出凭据或运行日志。");
+        tip.SetToolTip(mark,"全选或取消当前列表。切换筛选会保留已勾选的服务器。");tip.SetToolTip(test,"使用当前配置进行一次身份验证，不查询服务。修改后测试会先保存配置。");tip.SetToolTip(protect,"固定只读查询。建议使用专用低权限账号，连接和读取将留下审计记录。");tip.SetToolTip(pin,"填写运维台账中的 SHA256 主机指纹，或使用测试连接进行首次核对。");tip.SetToolTip(export,"导出下方符合搜索条件的服务记录，可选台账三列或详细五列。不会导出凭据或运行日志。");
         safe.BackColor=Bg;safe.TextAlign=ContentAlignment.MiddleCenter;counts.TextAlign=ContentAlignment.MiddleRight;
         protect.TextAlign=ContentAlignment.MiddleCenter;protect.BackColor=Color.FromArgb(231,248,240);
         tip.SetToolTip(search,"按名称或地址筛选服务器");tip.SetToolTip(filter,"按服务器、服务、用途、版本或监听端口筛选结果");
@@ -225,6 +226,7 @@ internal sealed partial class MainForm:Form
         foreach(var r in list){
             var row=results.Rows[results.Rows.Add(r.Host,r.Service,r.Kind,r.Purpose,r.Version,r.Ports,r.Source)];
             if(r.Ports!="")row.Cells[5].ToolTipText="本机监听汇总 · "+r.Ports;
+            if(r.Components!=""){row.Cells[1].ToolTipText="内嵌组件："+r.Components;row.Cells[4].ToolTipText="版本："+r.Version+"\n内嵌组件："+r.Components;}
             row.Tag=r;
             row.Cells[2].Style.ForeColor=r.Kind switch{Catalog.Business=>Mint,Catalog.Middleware=>Blue,Catalog.Unknown=>Color.DarkGoldenrod,_=>Muted};
         }

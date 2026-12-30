@@ -150,6 +150,39 @@ internal static class Tests
                 Detail("sample-console").Kind==Catalog.Business&&Detail("sample-resources").Purpose.Contains("具体用途未核实"),"Java JAR applications separated and classified");
             Check(Detail("java") is {Version:"1.8.0_181（目录名线索）",Ports:"见各应用或本机端口"}&&detailed.Warning.Contains("release 文件"),"Java fallback and diagnostic preserve evidence");
             Check(Detail("filebeat") is {Kind:Catalog.Ops,Version:"7.17.9（安装包）"}&&Detail("edr-agent").Purpose.Contains("终端检测"),"Filebeat and EDR reported as operations services");
+            var native=Collector.ParseLinux("native","HOST\tlocal\nROW\tredis\t-\nROW\trabbitmq-server\t-\nAPP\tbeam.smp\t-\nOWN\tredis-server\tredis\t6.2.7-1.el7\nOWN\trabbitmq-server\trabbitmq-server\t3.12.4-1\nAPP\tnode\t-\nVER\tnode\t20.11.1\nSOCKSRC\tss\t-\nSOCK\ttcp\t6379\t0.0.0.0\tredis-server\nSOCK\ttcp\t5672\t*\tbeam.smp\nSOCK\ttcp\t3000\t*\tnode\nEND\n",false);
+            Check(native.Rows.Single(r=>r.Service=="redis") is {Version:"6.2.7-1.el7（运行文件所属包）",Ports:"TCP 6379"}&&
+                native.Rows.Single(r=>r.Service=="rabbitmq-server") is {Version:"3.12.4-1（运行文件所属包）",Ports:"TCP 5672"}&&
+                native.Rows.Single(r=>r.Service=="node") is {Kind:Catalog.Middleware,Version:"20.11.1（运行路径线索）",Ports:"TCP 3000"}&&
+                native.Rows.Single(r=>r.Service=="redis").CopyLine=="redis版本：6.2.7 端口：6379",
+                "running executable package versions, RabbitMQ beam.smp ownership, Node runtime path clue and middleware category");
+            var modern=Collector.ParseLinux("mw","HOST\tlocal\nAPP\tjava\t-\nJAPP\tzookeeper.ZK@3.8.1\t-\nJAPP\tapollo-portal.jar\t-\nJAPP\tconflict.jar\t-\nJMVER\tapollo-portal.jar\t1.9.2\nJMVER\tconflict.jar\t1.0.0\nJMVER\tconflict.jar\t2.0.0\nJAPP\tcustom-app-2.3.4.jar\t-\nJLIB\tcustom-app-2.3.4.jar\ttomcat-embed-core\t9.0.83\nJLIB\tcustom-app-2.3.4.jar\tlog4j\t1.2.17\nJLIB\tcustom-app-2.3.4.jar\tlog4j-core\t2.17.2\nSOCKSRC\tss\t-\nSOCK\ttcp\t2181\t*\tjava\nSOCK\ttcp\t8070\t0.0.0.0\tjava\nJPORT\tzookeeper.ZK@3.8.1\ttcp\t2181\nJPORT\tapollo-portal.jar\ttcp\t8070\nEND\n",false);
+            var zk=modern.Rows.Single(r=>r.Service=="zookeeper");
+            var ap=modern.Rows.Single(r=>r.Service=="apollo-portal");
+            var customRow=modern.Rows.Single(r=>r.Service=="custom-app");
+            Check(zk is {Kind:Catalog.Middleware,Version:"3.8.1（类路径 JAR 文件名）",Ports:"TCP 2181"}&&zk.CopyLine=="zookeeper版本：3.8.1 端口：2181",
+                "ZooKeeper main class identifier maps version and exact PID ports to middleware");
+            Check(ap is {Version:"1.9.2（JAR 清单）",Ports:"TCP 8070"}&&ap.CopyLine=="apollo-portal版本：1.9.2 端口：8070"&&
+                modern.Rows.Single(r=>r.Service=="conflict").Version=="未取得应用版本"&&
+                Catalog.Identify("zookeeper").Kind==Catalog.Middleware,
+                "unversioned JAR uses MANIFEST Implementation-Version with evidence tag, conflicting manifests are not guessed");
+            Check(customRow.Components=="tomcat-embed-core 9.0.83; log4j-core 2.17.2; log4j 1.2.17"&&customRow.Version=="2.3.4（JAR 文件名）"&&
+                !customRow.CopyLine.Contains("tomcat")&&!customRow.Purpose.Contains("tomcat"),
+                "embedded Tomcat and log4j versions grouped cleanly without polluting version or purpose fields");
+            string ledgerCsvPath=Path.Combine(dir,"Ledger.csv");
+            Export.WriteLedger(ledgerCsvPath,[ap]);
+            var ledgerLines=File.ReadAllLines(ledgerCsvPath);
+            Check(ledgerLines.Length==2&&ledgerLines[0]=="\"运行服务\",\"服务用途概述\",\"服务版本\""&&
+                ledgerLines[1]=="\"apollo-portal\",\"Apollo 配置中心的管理控制台\",\"apollo-portal版本：1.9.2 端口：8070\"",
+                "ledger CSV has exact three ledger columns, clean purpose and version-port summary");
+            var ledgerXlsx=Path.Combine(dir,"Ledger.xlsx");
+            Export.WriteLedger(ledgerXlsx,[ap]);
+            using(var z=ZipFile.OpenRead(ledgerXlsx))using(var stream=z.GetEntry("xl/worksheets/sheet1.xml")!.Open()){
+                var xml=XDocument.Load(stream);
+                Check(xml.Descendants().Count(x=>x.Name.LocalName=="c")==6&&xml.Root!.Value.Contains("apollo-portal版本：1.9.2 端口：8070")&&!xml.Root.Value.Contains("监听端口"),"ledger XLSX has three columns and no port text in purpose");
+            }
+            Export.Write(Path.Combine(dir,"WithComponents.csv"),[customRow]);
+            Check(File.ReadAllText(Path.Combine(dir,"WithComponents.csv")).Contains("tomcat-embed-core 9.0.83"),"detailed CSV includes embedded component versions");
             Check(disk.Rows.Single(x=>x.Service=="nginx") is {Version:"1.26.0（磁盘候选，非运行证据）",Ports:"未见 Nginx 归属"}&&disk.Rows.Single(x=>x.Service=="vm-agent") is {Kind:Catalog.Unknown,Version:"8.1（服务文件所属包）"},"disk candidates and service wrappers cannot prove runtime versions or products");
             Check(disk.Rows.Single(x=>x.Service=="nginx").CopyLine=="nginx版本：1.26.0（磁盘候选，非运行证据） 端口：未见 Nginx 归属","copy preserves disk and missing ownership evidence");
             var empty=Collector.ParseLinux("x","HOST\tlocal\nROW\tsshd\t-\nSOCKSRC\tss\t-\nEND\n",false);
@@ -165,7 +198,7 @@ internal static class Tests
             Check(original.Display(reviewedHost).Version.Contains("待复核"),"legacy manual value cannot mask automatic version");
             reviewedHost.Reviews.Clear();reviewedHost.Reviews[original.Key]=new(Catalog.Business,"本版本","1.0a",original.Version);
             Check(original.Display(reviewedHost).Version=="1.0a（人工）"&&splitApps.Rows[1].Display(reviewedHost).Version.StartsWith("2.0"),"manual versions isolated per Java version");
-            foreach(var recordLine in new[]{"PORT\ttcp\t0","PORT\tudp\t65536","PORT\tother\t80","VER\tjava\t=1+1","VER\tnginx\t1.2.3x","SOCK\ttcp\t22\t*\tsshd","SOCKSRC\tother\t-","SOCKSRC\tss\t-\nSOCK\ttcp\t22\t*\towner with spaces","OWN\tvm-agent\t/path\t1","UNIT\tjava\tbad/unit","JAPP\t/path/app.jar\t-","JAPP\tkafka.Kafka@/private/2.8.2\t-","JAPP\tkafka.Kafka\tstandalone","SOCKSRC\tss\t-\nJPORT\tmissing.jar\ttcp\t1234","OWN\tpostgresql-10\tpostgresql10\t10.23"}){
+            foreach(var recordLine in new[]{"PORT\ttcp\t0","PORT\tudp\t65536","PORT\tother\t80","VER\tjava\t=1+1","VER\tnginx\t1.2.3x","SOCK\ttcp\t22\t*\tsshd","SOCKSRC\tother\t-","SOCKSRC\tss\t-\nSOCK\ttcp\t22\t*\towner with spaces","OWN\tvm-agent\t/path\t1","UNIT\tjava\tbad/unit","JAPP\t/path/app.jar\t-","JAPP\tkafka.Kafka@/private/2.8.2\t-","JAPP\tkafka.Kafka\tstandalone","SOCKSRC\tss\t-\nJPORT\tmissing.jar\ttcp\t1234","OWN\tpostgresql-10\tpostgresql10\t10.23","JMVER\tdemo.jar\tbad ver","JLIB\tdemo.jar\tlog4j-api\t2.17.2","OWN\tredis-server\tunknown-pkg\t1.0","VER\tnode\tbadver"}){
                 bool refused=false;try{Collector.ParseLinux("x","HOST\tlocal\n"+recordLine+"\nEND\n",false);}catch(InvalidDataException){refused=true;}
                 Check(refused,"invalid version/port rejected");
             }
@@ -176,7 +209,7 @@ internal static class Tests
             Check(File.ReadAllText(csv).Contains("监听端口 TCP 80, 8443 / UDP 443"),"CSV retains ports");
             var runtimeXlsx=Path.Combine(dir,"RuntimeSample.xlsx");Export.Write(runtimeXlsx,runtime.Rows);
             using(var z=ZipFile.OpenRead(runtimeXlsx))using(var stream=z.GetEntry("xl/worksheets/sheet1.xml")!.Open()){
-                var xml=XDocument.Load(stream);Check(xml.Descendants().Count(x=>x.Name.LocalName=="c")==12&&xml.Root!.Value.Contains("监听端口 TCP 80, 8443 / UDP 443"),"Excel retains ports in four columns");
+                var xml=XDocument.Load(stream);Check(xml.Descendants().Count(x=>x.Name.LocalName=="c")==15&&xml.Root!.Value.Contains("监听端口 TCP 80, 8443 / UDP 443")&&xml.Root.Value.Contains("内嵌组件"),"Excel retains ports and component column in five columns");
             }
             var portXlsx=Path.Combine(dir,"PortSample.xlsx");
             Export.WritePorts(portXlsx,[["qa","TCP","443","::","通配绑定","归属不可见","ss"]]);
@@ -187,7 +220,7 @@ internal static class Tests
             Check(broken,"truncated response rejected");
             var example=report.Rows.Append(new ServiceRow("@foo","=1+2","quoted, text","版本")).ToList();
             string excel=Path.Combine(dir,"services.xlsx");Export.Write(excel,example);Export.Write(csv,example);
-            using(var archive=ZipFile.OpenRead(excel))foreach(var part in archive.Entries){using var src=part.Open();var xml=XDocument.Load(src);if(part.Name=="sheet1.xml")Check(xml.Descendants().Count(x=>x.Name.LocalName=="c")==4*(example.Count+1)&&!xml.Descendants().Any(x=>x.Name.LocalName=="f"),"XLSX 4 columns, strings only");}
+            using(var archive=ZipFile.OpenRead(excel))foreach(var part in archive.Entries){using var src=part.Open();var xml=XDocument.Load(src);if(part.Name=="sheet1.xml")Check(xml.Descendants().Count(x=>x.Name.LocalName=="c")==5*(example.Count+1)&&!xml.Descendants().Any(x=>x.Name.LocalName=="f"),"XLSX 5 columns, strings only");}
             Check(File.ReadAllText(csv).Contains("'=1+2")&&!File.ReadAllText(csv).Contains(demo),"CSV escaping");
             using var form=new MainForm(s,true){
                 ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-9000,-9000)

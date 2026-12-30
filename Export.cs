@@ -7,7 +7,10 @@ internal static class Export
 {
     const string Ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     internal static void Write(string path,List<ServiceRow> services){
-        WriteTable(path,"服务清单",["服务器名称","运行服务","服务用途概述","服务版本"],[34,34,53,32],services.Select(s=>new[]{s.Host,s.Service,s.ExportPurpose,s.Version}));
+        WriteTable(path,"服务清单",["服务器名称","运行服务","服务用途概述","服务版本","内嵌组件"],[34,34,48,32,44],services.Select(s=>new[]{s.Host,s.Service,s.ExportPurpose,s.Version,s.Components}));
+    }
+    internal static void WriteLedger(string path,List<ServiceRow> services){
+        WriteTable(path,"服务清单",["运行服务","服务用途概述","服务版本"],[36,44,52],services.Select(s=>new[]{s.Service,s.Purpose,s.CopyLine}));
     }
     internal static void WritePorts(string path,List<string[]> ports){
         WriteTable(path,"本机端口",["服务器名称","协议","端口","本地绑定地址","绑定范围","所属进程","来源"],[35,12,12,38,23,26,23],ports);

@@ -135,7 +135,12 @@ require $'SOCK\tudp\t53\t0.0.0.0\t-'
 [ "$(grep -c '^SOCK[[:space:]]' "$base/out")" = 3 ]
 
 # Exercise the structured app identifiers and exact process-to-port mapping.
-mkdir -p "$base/jdk1.8.0_181-amd64/bin" "$base/pg"
+mkdir -p "$base/jdk1.8.0_181-amd64/bin" "$base/pg" "$base/jars/one" "$base/jars/two" "$base/bin" "$base/nvm/versions/node/v20.11.1/bin"
+printf 'jar-a' > "$base/jars/one/apollo-portal.jar"
+printf 'jar-b' > "$base/jars/two/apollo-portal.jar"
+printf 'bin' > "$base/bin/redis-server"
+printf 'bin' > "$base/bin/beam.smp"
+printf 'bin' > "$base/nvm/versions/node/v20.11.1/bin/node"
 printf 'mock' > "$base/jdk1.8.0_181-amd64/bin/java"
 printf 'mock' > "$base/pg/postgres"
 systemctl(){
@@ -146,12 +151,15 @@ systemctl(){
     esac
 }
 ps(){
-    printf '401 java S\n402 java S\n403 java S\n404 java S\n405 java S\n406 java S\n407 java S\n408 java S\n410 java S\n411 java S\n501 postgres S\n502 postgres S\n601 filebeat S\n'
+    printf '401 java S\n402 java S\n403 java S\n404 java S\n405 java S\n406 java S\n407 java S\n408 java S\n410 java S\n411 java S\n412 java S\n413 java S\n414 java S\n501 postgres S\n502 postgres S\n601 filebeat S\n901 redis-server S\n902 node S\n904 beam.smp S\n'
 }
 readlink(){
     case "$1" in
         "$base"/*) printf '%s\n' "$1";;
         /proc/501/exe) printf '%s/pg/postgres\n' "$base";;
+        /proc/901/exe) printf '%s/bin/redis-server\n' "$base";;
+        /proc/902/exe) printf '%s/nvm/versions/node/v20.11.1/bin/node\n' "$base";;
+        /proc/904/exe) printf '%s/bin/beam.smp\n' "$base";;
         *) return 1;;
     esac
 }
@@ -169,6 +177,9 @@ head(){
         /proc/408/cmdline) printf '%s\0' java -classpath '/private/location/kafka_2.12-2.8.2.jar:/private/location/kafka_2.12-2.7.0.jar' kafka.Kafka /private/location/server.properties;;
         /proc/410/cmdline) printf '%s\0' java --class-path=/private/location/kafka_2.13-3.9.0.jar kafka.Kafka /private/location/server.properties;;
         /proc/411/cmdline) printf '%s\0' java -cp '/private/location/*:/private/location/kafka_2.12-9.8.7.jar' kafka.Kafka /private/location/server.properties;;
+        /proc/412/cmdline) printf '%s\0' java -Xmx512m -cp '/private/location/zookeeper-3.8.1.jar:/private/location/zookeeper-jute-3.8.1.jar' org.apache.zookeeper.server.quorum.QuorumPeerMain /private/location/zoo.cfg;;
+        /proc/413/cmdline) printf '%s\0' java -jar "$base/jars/one/apollo-portal.jar" --spring.config=private-value;;
+        /proc/414/cmdline) printf '%s\0' java -jar "$base/jars/two/apollo-portal.jar";;
         *) command head "$@";;
     esac
 }
@@ -184,18 +195,47 @@ ss(){
         'tcp LISTEN 0 64 *:9200 *:* users:(("java",pid=405,fd=3))' \
         'tcp LISTEN 0 64 *:5432 *:* users:(("postgres",pid=501,fd=3))' \
         'tcp LISTEN 0 64 *:5433 *:* users:(("postgres",pid=502,fd=3))' \
-        'tcp LISTEN 0 64 *:9000 *:*'
+        'tcp LISTEN 0 64 *:9000 *:*' \
+        'tcp LISTEN 0 64 *:2181 *:* users:(("java",pid=412,fd=3))' \
+        'tcp LISTEN 0 64 0.0.0.0:8070 *:* users:(("java",pid=413,fd=3))' \
+        'tcp LISTEN 0 64 *:5672 *:* users:(("beam.smp",pid=904,fd=3))'
+}
+timeout(){ shift; "$@"; }
+unzip(){
+    if [ "$1" = -p ]; then
+        case "${2##*/}" in
+            apollo-portal.jar)
+                case "$2" in
+                    *jars/one/*) printf 'Manifest-Version: 1.0\r\nImplementation-Version: 1.9.2\r\nSpring-Boot-Version: 2.7.18\r\n' ;;
+                    *) printf 'Implementation-Version: v9.9.9\r\n' ;;
+                esac;;
+        esac
+    elif [ "$1" = -l ]; then
+        printf '%s\n' 'Archive:  mock' '  Length      Date    Time    Name' '---------  ---------- -----   ----' \
+          '     1234  2024-01-01 00:00   BOOT-INF/lib/tomcat-embed-core-9.0.83.jar' \
+          '      800  2024-01-01 00:00   BOOT-INF/lib/log4j-core-2.17.2.jar' \
+          '    90000  2024-01-01 00:00   BOOT-INF/lib/log4j-1.2.17.jar' \
+          '      700  2024-01-01 00:00   BOOT-INF/lib/log4j-api-2.17.2.jar' \
+          '      700  2024-01-01 00:00   BOOT-INF/lib/log4j-over-slf4j-1.7.36.jar' \
+          '      500  2024-01-01 00:00   BOOT-INF/classes/secret-password.txt' \
+          '---------                     -------' '    99999                     7 files'
+    fi
 }
 rpm(){
     case "$1" in
-        -qf) case "$5" in */postgres) printf 'postgresql10-server\t10.22-1\n';; esac;;
+        -qf) case "$5" in
+            */postgres) printf 'postgresql10-server\t10.22-1\n';;
+            */bin/redis-server) printf 'redis\t6.2.7-1.el7\n';;
+            */bin/beam.smp) printf 'rabbitmq-server\t3.12.4-1\n';;
+        esac;;
         -q)
             case " $* " in *' postgresql10-server '*) printf 'PKG\tpostgresql10-server\t10.23-1\n';; esac
             case " $* " in *' postgresql-14 '*) printf 'PKG\tpostgresql-14\t14.13-1\n';; esac
             case " $* " in *' filebeat '*) printf 'PKG\tfilebeat\t7.17.9\n';; esac;;
     esac
 }
-sed -e 's|^        link=/proc/\$id/exe$|        case "$id" in 401) link="$base/8/jre/bin/java";; 402) link="$base/17/bin/java";; 403\|404\|405\|406) link="$base/jdk1.8.0_181-amd64/bin/java";; esac|' \
+sed -e 's|^        link=/proc/\$id/exe$|        case "$id" in 401) link="$base/8/jre/bin/java";; 402) link="$base/17/bin/java";; 403\|404\|405\|406\|412\|413\|414) link="$base/jdk1.8.0_181-amd64/bin/java";; esac|' \
+    -e 's|np_exe=/proc/$npid/exe|case "$npid" in 901) np_exe="$base/bin/redis-server";; 902) np_exe="$base/nvm/versions/node/v20.11.1/bin/node";; 904) np_exe="$base/bin/beam.smp";; *) np_exe=none;; esac|' \
     -e 's|"/proc/\$pgpid/exe" -ef|"$base/pg/postgres" -ef|g' Linux.sh > "$base/script.sh"
 run apps ''
 require $'JAPP\tsample-notifier-0.1.0.jar\t-'
@@ -225,7 +265,20 @@ require $'OWN\tpostgresql-10\tpostgresql10-server\t10.22-1'
 require $'PKG\tpostgresql10-server\t10.23-1'
 require $'PKG\tpostgresql-14\t14.13-1'
 require $'PKG\tfilebeat\t7.17.9'
-if grep -Eq 'private-value|private/location|my install|fake[.]jar|pid=|^JPORT.*9000' "$base/out"; then exit 1; fi
+require $'JAPP\tzookeeper.ZK@3.8.1\t-'
+require $'JPORT\tzookeeper.ZK@3.8.1\ttcp\t2181'
+require $'JMVER\tapollo-portal.jar\t1.9.2'
+require $'JMVER\tapollo-portal.jar\t9.9.9'
+require $'JLIB\tapollo-portal.jar\ttomcat-embed-core\t9.0.83'
+require $'JLIB\tapollo-portal.jar\tlog4j-core\t2.17.2'
+require $'JLIB\tapollo-portal.jar\tlog4j\t1.2.17'
+[ "$(grep -c $'^JLIB\tapollo-portal.jar' "$base/out")" = 6 ]
+require $'OWN\tredis-server\tredis\t6.2.7-1.el7'
+require $'VER\tnode\t20.11.1'
+require $'OWN\trabbitmq-server\trabbitmq-server\t3.12.4-1'
+if grep -Eq 'private-value|private/location|my install|fake[.]jar|pid=|^JPORT.*9000|log4j-api|log4j-over-slf4j|secret-password|jars/one|jars/two|bin/redis-server|nvm/versions' "$base/out"; then exit 1; fi
+echo 'PASS ZooKeeper, JAR manifest, embedded libs, native packages, Node path, and path privacy'
+
 echo 'PASS Kafka, Java privacy and PID ownership, PostgreSQL, and Filebeat'
 systemctl(){ if [ "$1" = list-units ]; then awk 'BEGIN{for(i=1;i<=33;i++)print "postgresql@14-"i".service loaded active running db"}';fi; }
 run units '' > /dev/null

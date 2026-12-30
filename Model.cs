@@ -72,7 +72,7 @@ internal record ServiceRow(string Host,string Service,string Purpose,string Vers
         int marker=version.IndexOf('（');
         string notes=marker<0?"":version[marker..];
         if(marker>=0)version=version[..marker].TrimEnd();
-        var source=Regex.Match(notes,@"\A（(安装包|运行文件所属包|服务文件所属包|程序|运行时|JAR 文件名|类路径 JAR 文件名)）");
+        var source=Regex.Match(notes,@"\A（(安装包|运行文件所属包|服务文件所属包|程序|运行时|JAR 文件名|类路径 JAR 文件名|JAR 清单|运行路径线索)）");
         if(source.Success)notes=notes[source.Length..];
         if(version is "" or "待确认" or "未取得应用版本" or "未取得程序版本" or "未取得服务端版本" or "未取得版本元数据")
             version="无";
@@ -98,6 +98,7 @@ internal record ServiceRow(string Host,string Service,string Purpose,string Vers
         }
     }
     internal string Instance {get;init;}="";
+    internal string Components {get;init;}="";
     internal string BaseKey=>Source+"/"+Service;
     internal string Key=>Instance==""?BaseKey:BaseKey+"/"+Instance;
     internal Review? ReviewFor(Device h){
